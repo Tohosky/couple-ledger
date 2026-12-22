@@ -461,17 +461,11 @@
   <div id="authScreen" class="auth-screen" style="display:none;">
     <div class="auth-card">
       <div style="font-size:24px; font-weight:800; margin-bottom:4px;">💰 우리집 자동 가계부</div>
-      <div style="font-size:13px; color:var(--sub); margin-bottom:18px;">부부 전용 시크릿 토큰으로 안전하게 연결됩니다. (최초 1회만 입력)</div>
-
-      <div style="font-size:12px; font-weight:700; color:var(--sub);">사용자 선택</div>
-      <div class="user-pick">
-        <button type="button" class="user-opt active" id="authUserHusband" onclick="selectAuthUser('남편')">👨 남편</button>
-        <button type="button" class="user-opt" id="authUserWife" onclick="selectAuthUser('아내')">👩 아내</button>
-      </div>
+      <div style="font-size:13px; color:var(--sub); margin-bottom:18px;">남편·아내 전용 접속 토큰으로 로그인합니다. (전용 링크로 접속 시 자동 로그인)</div>
 
       <div class="form-field">
-        <label>접속 토큰 (webhook.gs SECRET_TOKEN)</label>
-        <input id="authTokenInput" type="password" placeholder="cbl_... 토큰 입력" />
+        <label>개인 전용 접속 토큰</label>
+        <input id="authTokenInput" type="password" placeholder="남편 또는 아내 전용 토큰 입력" />
       </div>
       <div id="authError" style="color:var(--red); font-size:12px; font-weight:600; margin-bottom:10px; display:none;"></div>
       <button type="button" class="btn-btn btn-primary" style="width:100%; padding:13px; border-radius:14px; border:none; font-size:15px; font-weight:800; cursor:pointer;" onclick="submitAuth()">
@@ -490,9 +484,9 @@
         <button class="month-btn" onclick="shiftMonth(1)" aria-label="다음 달">›</button>
       </div>
       <div class="top-actions">
-        <button id="userSwitchBtn" class="pill-user" onclick="toggleActiveUser()">👨 남편</button>
+        <span id="userSwitchBtn" class="pill-user" style="cursor:default;" title="토큰으로 계정이 고정되어 있습니다">🔒 👨 남편</span>
         <button id="refreshBtn" class="icon-btn" onclick="loadData()" title="새로고침">↻</button>
-        <button class="icon-btn" onclick="logoutApp()" title="토큰 변경">🔒</button>
+        <button class="icon-btn" onclick="logoutApp()" title="로그아웃 / 토큰 변경">🔓</button>
       </div>
     </header>
 
@@ -736,6 +730,9 @@
         <strong id="txModalTitle" style="font-size:17px;">거래 내역 추가</strong>
         <button style="border:none; background:none; font-size:20px; cursor:pointer; color:var(--sub);" onclick="closeTxModal()">✕</button>
       </div>
+      <div id="txLockBanner" style="display:none; background:#FEF3C7; color:#92400E; padding:9px 12px; border-radius:12px; font-size:12px; font-weight:700; margin-bottom:12px;">
+        🔒 상대방 개인 용돈 내역은 조회만 가능합니다 (수정·삭제 불가)
+      </div>
       <input type="hidden" id="txEditId" />
       <div class="grid-2" style="margin-bottom:0;">
         <div class="form-field">
@@ -801,7 +798,7 @@
       </div>
       <div style="display:flex; gap:8px; margin-top:14px;">
         <button id="txDeleteBtn" class="btn-sm btn-danger" style="display:none;" onclick="removeTxFromModal()">삭제</button>
-        <button class="btn-sm btn-primary" onclick="saveTxFromModal()">저장하기</button>
+        <button id="txSaveBtn" class="btn-sm btn-primary" onclick="saveTxFromModal()">저장하기</button>
       </div>
     </div>
   </div>
@@ -812,6 +809,9 @@
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
         <strong id="savModalTitle" style="font-size:17px;">저축·투자 상품 추가</strong>
         <button style="border:none; background:none; font-size:20px; cursor:pointer; color:var(--sub);" onclick="closeSavingsModal()">✕</button>
+      </div>
+      <div id="savLockBanner" style="display:none; background:#FEF3C7; color:#92400E; padding:9px 12px; border-radius:12px; font-size:12px; font-weight:700; margin-bottom:12px;">
+        🔒 상대방 명의 상품은 조회만 가능합니다 (수정·삭제 불가)
       </div>
       <input type="hidden" id="savEditId" />
       <div class="grid-2" style="margin-bottom:0;">
@@ -865,7 +865,7 @@
       </div>
       <div style="display:flex; gap:8px; margin-top:14px;">
         <button id="savDeleteBtn" class="btn-sm btn-danger" style="display:none;" onclick="removeSavingsFromModal()">삭제</button>
-        <button class="btn-sm btn-primary" onclick="saveSavingsFromModal()">저장하기</button>
+        <button id="savSaveBtn" class="btn-sm btn-primary" onclick="saveSavingsFromModal()">저장하기</button>
       </div>
     </div>
   </div>
@@ -929,12 +929,14 @@
   };
 
   /* -------------------- 초기화 & 인증 -------------------- */
+  function getOtherAllowance(role) { return role === '남편' ? '아내용돈' : '남편용돈'; }
+  function getOtherRole(role) { return role === '남편' ? '아내' : '남편'; }
+  function isLockedTx(tx) { return tx && tx.budgetType === getOtherAllowance(state.activeUser); }
+  function isLockedSavings(s) { return s && s.owner === getOtherRole(state.activeUser); }
+
   window.addEventListener('DOMContentLoaded', () => {
     populateCategorySelect();
     const savedToken = INITIAL_URL_TOKEN || localStorage.getItem(LS_TOKEN) || '';
-    const savedUser = localStorage.getItem(LS_USER) || '남편';
-    state.activeUser = savedUser === '아내' ? '아내' : '남편';
-    selectAuthUser(state.activeUser);
 
     if (savedToken) {
       state.token = savedToken;
@@ -946,12 +948,6 @@
     }
   });
 
-  function selectAuthUser(u) {
-    state.activeUser = u;
-    document.getElementById('authUserHusband').classList.toggle('active', u === '남편');
-    document.getElementById('authUserWife').classList.toggle('active', u === '아내');
-  }
-
   function submitAuth() {
     const tk = document.getElementById('authTokenInput').value.trim();
     const errEl = document.getElementById('authError');
@@ -961,7 +957,8 @@
       errEl.style.display = 'block';
       return;
     }
-    apiPost("verifyAppToken", { tokenOverride: tk }).then(() => { state.token = tk;
+    apiPost("verifyAppToken", { tokenOverride: tk }).then(res => { state.token = tk;
+        state.activeUser = (res && res.role) ? res.role : '남편';
         localStorage.setItem(LS_TOKEN, tk);
         localStorage.setItem(LS_USER, state.activeUser);
         showApp();
@@ -974,6 +971,7 @@
 
   function logoutApp() {
     localStorage.removeItem(LS_TOKEN);
+    localStorage.removeItem(LS_USER);
     state.token = '';
     document.getElementById('appShell').style.display = 'none';
     document.getElementById('authScreen').style.display = 'flex';
@@ -985,15 +983,8 @@
     updateUserPill();
   }
 
-  function toggleActiveUser() {
-    state.activeUser = state.activeUser === '남편' ? '아내' : '남편';
-    localStorage.setItem(LS_USER, state.activeUser);
-    updateUserPill();
-    showToast(`${state.activeUser} 모드로 전환되었습니다`);
-  }
-
   function updateUserPill() {
-    document.getElementById('userSwitchBtn').textContent = state.activeUser === '남편' ? '👨 남편' : '👩 아내';
+    document.getElementById('userSwitchBtn').textContent = state.activeUser === '남편' ? '🔒 👨 남편' : '🔒 👩 아내';
   }
 
   /* -------------------- 데이터 로드 -------------------- */
@@ -1002,6 +993,11 @@
     btn.classList.add('spin');
     apiPost("getDashboardData", { targetMonth: state.selectedMonth }).then(r => { const res = r.data; btn.classList.remove("spin");
         state.data = res;
+        if (res.role) {
+          state.activeUser = res.role;
+          localStorage.setItem(LS_USER, res.role);
+          updateUserPill();
+        }
         state.selectedMonth = res.selectedMonth;
         renderAll();
        }).catch(err => {
@@ -1247,6 +1243,8 @@
       return;
     }
 
+    const myAllow = `${state.activeUser}용돈`;
+    const myIcon = state.activeUser === '남편' ? '👨' : '👩';
     el.innerHTML = list.map(t => {
       const amtCls = t.txType === '수입' ? 'inc' : (t.amount < 0 ? 'cancel' : '');
       const sign = t.txType === '수입' ? '+' : (t.amount < 0 ? '' : '-');
@@ -1262,11 +1260,10 @@
             <div class="triage-amount num ${amtCls}">${sign}${fmtWon(Math.abs(t.amount))}</div>
           </div>
 
-          <div class="chip-group-label">1. 누구 지출인가요? (용돈 선택 시 즉시 완료)</div>
+          <div class="chip-group-label">1. 구분 선택 (${myAllow} 선택 시 즉시 완료)</div>
           <div class="chip-row">
             <button class="chip ${t.budgetType==='공동'?'selected':''}" onclick="triageSetBudget('${t.id}','공동')">🏠 공동</button>
-            <button class="chip allowance ${t.budgetType==='남편용돈'?'selected':''}" onclick="triageQuickAllowance('${t.id}','남편용돈')">👨 남편용돈</button>
-            <button class="chip allowance ${t.budgetType==='아내용돈'?'selected':''}" onclick="triageQuickAllowance('${t.id}','아내용돈')">👩 아내용돈</button>
+            <button class="chip allowance ${t.budgetType===myAllow?'selected':''}" onclick="triageQuickAllowance('${t.id}','${myAllow}')">${myIcon} ${myAllow}</button>
           </div>
 
           <div class="chip-group-label">2. 공동 카테고리 바로 지정 후 완료</div>
@@ -1410,12 +1407,13 @@
     const cls = isInc ? 'inc' : (isCancel ? 'cancel' : (isXfer ? 'xfer' : ''));
     const sign = isInc ? '+' : (isXfer ? '' : (t.amount < 0 ? '' : '-'));
     const dot = t.confirmStatus === '미확인' ? '<span class="dot-unconf" title="미확인"></span>' : '';
+    const lockTag = isLockedTx(t) ? '<span title="상대방 개인 용돈(조회 전용)" style="font-size:11px;">🔒</span>' : '';
     return `
       <div class="tx-item" onclick="openTxModal('${t.id}')">
         <div class="tx-left">
           <div class="tx-ico">${ico}</div>
           <div class="tx-info">
-            <div class="tx-merchant">${dot}<span>${esc(t.merchant)}</span></div>
+            <div class="tx-merchant">${dot}${lockTag}<span>${esc(t.merchant)}</span></div>
             <div class="tx-meta">${t.timeStr} · ${esc(t.paymentMethod)} · ${esc(t.budgetType)} · ${esc(t.category)}</div>
           </div>
         </div>
@@ -1487,10 +1485,12 @@
     }).join('');
 
     // 보유 상품 리스트 + 시뮬레이터
-    document.getElementById('savingsList').innerHTML = d.savings.map(s => `
+    document.getElementById('savingsList').innerHTML = d.savings.map(s => {
+      const lockBadge = isLockedSavings(s) ? ' 🔒' : '';
+      return `
       <div class="sav-item" onclick="openSavingsModal('${s.id}')">
         <div>
-          <div style="font-weight:700; font-size:13.5px;">${esc(s.name)} <span class="badge badge-gray">${esc(s.owner)}</span></div>
+          <div style="font-weight:700; font-size:13.5px;">${esc(s.name)} <span class="badge badge-gray">${esc(s.owner)}${lockBadge}</span></div>
           <div style="font-size:11.5px; color:var(--muted); margin-top:2px;" class="num">
             ${esc(s.accountType)} · 월 ${fmtShort(s.monthlyDeposit)} · 연 ${s.expectedReturn}% · 세율 ${s.taxRate}%
           </div>
@@ -1499,7 +1499,8 @@
           <div style="font-weight:800; font-size:13.5px;">${fmtShort(s.currentValue)}</div>
           <div style="font-size:11px; color:var(--blue); font-weight:700;">10년 ${fmtEok(s.fv10)}</div>
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
 
     updateSimulator();
   }
@@ -1621,14 +1622,36 @@
 
   function openTxModal(editId) {
     const isEdit = Boolean(editId);
-    document.getElementById('txModalTitle').textContent = isEdit ? '거래 내역 수정' : '수동 거래 입력';
+    const tx = isEdit ? (state.data.monthTx.find(t => t.id === editId) || state.data.unconfirmedTx.find(t => t.id === editId)) : null;
+    if (isEdit && !tx) return;
+    const locked = isEdit && isLockedTx(tx);
+
+    document.getElementById('txModalTitle').textContent = locked ? '거래 내역 (조회 전용)' : (isEdit ? '거래 내역 수정' : '수동 거래 입력');
     document.getElementById('txEditId').value = editId || '';
-    document.getElementById('txDeleteBtn').style.display = isEdit ? 'block' : 'none';
+    document.getElementById('txLockBanner').style.display = locked ? 'block' : 'none';
+    document.getElementById('txDeleteBtn').style.display = (isEdit && !locked) ? 'block' : 'none';
+    document.getElementById('txSaveBtn').style.display = locked ? 'none' : 'block';
     document.getElementById('txDateWrap').style.display = isEdit ? 'none' : 'block';
 
+    // 예산구분 & 사용자 선택 옵션 제한 (조회 전용일 때는 원래 값 표시)
+    const budgetSel = document.getElementById('txBudgetIn');
+    if (locked) {
+      budgetSel.innerHTML = `<option value="${tx.budgetType}">${tx.budgetType}</option>`;
+    } else {
+      const myAllow = `${state.activeUser}용돈`;
+      budgetSel.innerHTML = `<option value="공동">공동</option><option value="${myAllow}">${myAllow}</option>`;
+    }
+
+    const userSel = document.getElementById('txUserIn');
+    userSel.innerHTML = locked
+      ? `<option value="${tx.user}">${tx.user}</option>`
+      : `<option value="${state.activeUser}">${state.activeUser}</option>`;
+
+    ['txTypeIn','txBudgetIn','txUserIn','txDateIn','txMerchantIn','txAmountIn','txMethodIn','txCatIn','txConfirmIn','txMemoIn'].forEach(elId => {
+      document.getElementById(elId).disabled = locked || (elId === 'txUserIn');
+    });
+
     if (isEdit) {
-      const tx = state.data.monthTx.find(t => t.id === editId) || state.data.unconfirmedTx.find(t => t.id === editId);
-      if (!tx) return;
       document.getElementById('txTypeIn').value = tx.txType;
       document.getElementById('txBudgetIn').value = tx.budgetType;
       document.getElementById('txUserIn').value = tx.user;
@@ -1688,13 +1711,26 @@
   /* -------------------- 저축·투자 모달 -------------------- */
   function openSavingsModal(id) {
     const isEdit = Boolean(id);
-    document.getElementById('savModalTitle').textContent = isEdit ? '저축·투자 상품 수정' : '저축·투자 상품 추가';
+    const s = isEdit ? state.data.savings.find(x => x.id === id) : null;
+    if (isEdit && !s) return;
+    const locked = isEdit && isLockedSavings(s);
+
+    document.getElementById('savModalTitle').textContent = locked ? '저축·투자 상품 (조회 전용)' : (isEdit ? '저축·투자 상품 수정' : '저축·투자 상품 추가');
     document.getElementById('savEditId').value = id || '';
-    document.getElementById('savDeleteBtn').style.display = isEdit ? 'block' : 'none';
+    document.getElementById('savLockBanner').style.display = locked ? 'block' : 'none';
+    document.getElementById('savDeleteBtn').style.display = (isEdit && !locked) ? 'block' : 'none';
+    document.getElementById('savSaveBtn').style.display = locked ? 'none' : 'block';
+
+    const ownerSel = document.getElementById('savOwnerIn');
+    ownerSel.innerHTML = locked
+      ? `<option value="${s.owner}">${s.owner}</option>`
+      : `<option value="공용">공용</option><option value="${state.activeUser}">${state.activeUser}</option>`;
+
+    ['savTypeIn','savOwnerIn','savNameIn','savCurIn','savMonthlyIn','savRateIn','savTaxIn','savMatIn'].forEach(elId => {
+      document.getElementById(elId).disabled = locked;
+    });
 
     if (isEdit) {
-      const s = state.data.savings.find(x => x.id === id);
-      if (!s) return;
       document.getElementById('savTypeIn').value = s.accountType;
       document.getElementById('savOwnerIn').value = s.owner;
       document.getElementById('savNameIn').value = s.name;
