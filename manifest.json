@@ -1,19 +1,32 @@
 {
+  "id": "/couple-ledger/",
   "name": "우리집 자동 가계부",
   "short_name": "우리집가계부",
   "description": "부부 공유 자동 가계부 & 저축·투자 시뮬레이터",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "/couple-ledger/",
+  "scope": "/couple-ledger/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#F2F4F6",
   "theme_color": "#3182F6",
   "icons": [
     {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "/couple-ledger/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/couple-ledger/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/couple-ledger/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

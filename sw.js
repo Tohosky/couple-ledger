@@ -1,5 +1,11 @@
+const CACHE_NAME = 'couple-ledger-v2';
+
 self.addEventListener('install', (e) => {
-  self.skipWaiting();
+  e.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/couple-ledger/', '/couple-ledger/index.html', '/couple-ledger/manifest.json', '/couple-ledger/icon-192.png']))
+      .catch(() => {})
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -7,9 +13,10 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  // Apps Script API 요청은 항상 네트워크로 직접 전달
   if (e.request.method !== 'GET' || e.request.url.includes('script.google.com')) {
     return;
   }
-  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+  e.respondWith(
+    fetch(e.request).catch(() => caches.match(e.request))
+  );
 });
