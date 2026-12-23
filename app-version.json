@@ -1,8 +1,8 @@
 {
-    "versionCode":  7,
-    "versionName":  "2.4.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.4.0/couple-ledger-release.apk",
-    "notes":  "• 고정지출 실제 결제액 자동 반영 (예정액 대신 실결제액으로 자유 잔액 계산)\n• 고정지출 카드에 \u0027실결제 반영\u0027 배지 및 예상 대비 차액(±) 표시\n• 목표 예산 미설정(0원) 카테고리 깔끔 표시 개선",
+    "versionCode":  8,
+    "versionName":  "2.5.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.5.0/couple-ledger-release.apk",
+    "notes":  "• 내역 길게 누르기(꾹) 빠른 메뉴 추가 (수정/복제/고정지출 등록/알림 제외/삭제)\n• 저축 거래 ↔ 보유 계좌 자동 연결 (입금 시 현재평가액·연간 절세 한도 실제 기준 자동 반영)\n• 수동 슬라이더 제거 → 남은 돈 자동 연동 \u0027안정형/균형형/성장형\u0027 투자 전략 비교기 및 세액공제 우선순위 가이드 추가\n• 달력·검색 결과 건수 안내 개선",
     "force":  false,
-    "updatedAt":  "2026-12-23T06:05:42.3852035Z"
+    "updatedAt":  "2026-12-23T06:22:46.4500703Z"
 }
