@@ -1,8 +1,8 @@
 {
-    "versionCode":  6,
-    "versionName":  "2.3.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.3.0/couple-ledger-release.apk",
-    "notes":  "• GitHub 인앱 자동 업데이트 팝업 추가\n• Pretendard 폰트 내장 및 4탭(홈/고정지출/달력·내역/저축·투자) 개편\n• 사용자 카테고리 직접 추가·삭제 및 드롭다운 잘림 개선\n• 캘린더 날짜 선택기 및 수입/저축/이체 전용 입력 폼",
+    "versionCode":  7,
+    "versionName":  "2.4.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.4.0/couple-ledger-release.apk",
+    "notes":  "• 고정지출 실제 결제액 자동 반영 (예정액 대신 실결제액으로 자유 잔액 계산)\n• 고정지출 카드에 \u0027실결제 반영\u0027 배지 및 예상 대비 차액(±) 표시\n• 목표 예산 미설정(0원) 카테고리 깔끔 표시 개선",
     "force":  false,
-    "updatedAt":  "2026-12-23T05:30:16.5220283Z"
+    "updatedAt":  "2026-12-23T06:05:42.3852035Z"
 }
