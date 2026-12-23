@@ -8,8 +8,10 @@
   <link rel="icon" type="image/png" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <meta name="theme-color" content="#3182F6" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css" />
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="preconnect" href="https://script.google.com" crossorigin />
+  <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css" media="print" onload="this.media='all'" />
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
     :root {
       --bg: #F2F4F6;
@@ -893,6 +895,7 @@
   }
   const LS_TOKEN = 'couple_ledger_token';
   const LS_USER = 'couple_ledger_user';
+  const LS_DASH_PREFIX = 'cbl_dash_v1_';
 
   const CAT_ICONS = {
     '주거·공과금': '🏠',
@@ -940,8 +943,10 @@
 
     if (savedToken) {
       state.token = savedToken;
+      state.activeUser = localStorage.getItem(LS_USER) || '남편';
       if (INITIAL_URL_TOKEN) localStorage.setItem(LS_TOKEN, INITIAL_URL_TOKEN);
       showApp();
+      hydrateFromCache('');
       loadData();
     } else {
       document.getElementById('authScreen').style.display = 'flex';
@@ -987,11 +992,48 @@
     document.getElementById('userSwitchBtn').textContent = state.activeUser === '남편' ? '🔒 👨 남편' : '🔒 👩 아내';
   }
 
+  function dashCacheKey(ym) {
+    const suffix = (state.token || '').slice(-8) || 'anon';
+    return `${LS_DASH_PREFIX}${suffix}_${ym || 'cur'}`;
+  }
+
+  function saveDashCache(res) {
+    if (!res) return;
+    try {
+      const s = JSON.stringify(res);
+      if (res.selectedMonth) localStorage.setItem(dashCacheKey(res.selectedMonth), s);
+      if (!res.selectedMonth || res.selectedMonth === res.currentMonth) {
+        localStorage.setItem(dashCacheKey('cur'), s);
+      }
+    } catch (e) {}
+  }
+
+  function hydrateFromCache(ym) {
+    try {
+      const raw = localStorage.getItem(dashCacheKey(ym || 'cur'));
+      if (!raw) return false;
+      const res = JSON.parse(raw);
+      if (!res || !res.monthTx) return false;
+      state.data = res;
+      if (res.role) {
+        state.activeUser = res.role;
+        updateUserPill();
+      }
+      state.selectedMonth = res.selectedMonth || ym || '';
+      renderAll();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /* -------------------- 데이터 로드 -------------------- */
-  function loadData() {
+  function loadData(forceRefresh) {
     const btn = document.getElementById('refreshBtn');
     btn.classList.add('spin');
-    apiPost("getDashboardData", { targetMonth: state.selectedMonth }).then(r => { const res = r.data; btn.classList.remove("spin");
+    apiPost("getDashboardData", { targetMonth: state.selectedMonth, forceRefresh: Boolean(forceRefresh) }).then(r => {
+        const res = r.data;
+        btn.classList.remove("spin");
         state.data = res;
         if (res.role) {
           state.activeUser = res.role;
@@ -999,13 +1041,14 @@
           updateUserPill();
         }
         state.selectedMonth = res.selectedMonth;
+        saveDashCache(res);
         renderAll();
        }).catch(err => {
         btn.classList.remove('spin');
         if (String(err.message).indexOf('UNAUTHORIZED') !== -1) {
           logoutApp();
           showToast('접속 토큰을 다시 확인해 주세요');
-        } else {
+        } else if (!state.data) {
           showToast('로드 오류: ' + err.message);
         }
        });
@@ -1017,6 +1060,7 @@
     const d = new Date(Number(parts[0]), Number(parts[1]) - 1 + delta, 1);
     state.selectedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     state.selectedDay = '';
+    hydrateFromCache(state.selectedMonth);
     loadData();
   }
 
@@ -1294,7 +1338,18 @@
 
   function applyTxPatch(id, patch, msg) {
     showToast(msg);
-    apiPost("updateTransaction", { id, patch }).then(() => loadData()).catch(err => showToast("오류: " + err.message));
+    if (state.data) {
+      [state.data.monthTx, state.data.unconfirmedTx].forEach(arr => {
+        const item = arr && arr.find(x => x.id === id);
+        if (item) Object.assign(item, patch);
+      });
+      if (patch.confirmStatus === '완료' && state.data.unconfirmedTx) {
+        state.data.unconfirmedTx = state.data.unconfirmedTx.filter(x => x.id !== id);
+      }
+      saveDashCache(state.data);
+      renderAll();
+    }
+    apiPost("updateTransaction", { id, patch }).then(() => loadData()).catch(err => { showToast("오류: " + err.message); loadData(); });
   }
 
   /* -------------------- 탭 3: 달력·내역 -------------------- */
@@ -1591,7 +1646,16 @@
   }
 
   function toggleFixed(id) {
-    apiPost("toggleFixedExpense", { id }).then(() => { showToast("납부 상태를 변경했습니다"); loadData(); }).catch(err => showToast("오류: " + err.message));
+    if (state.data && state.data.fixedExpenses) {
+      const f = state.data.fixedExpenses.find(x => x.id === id);
+      if (f) {
+        f.status = f.status === '완료' ? '미납' : '완료';
+        saveDashCache(state.data);
+        renderAll();
+      }
+    }
+    showToast("납부 상태를 변경했습니다");
+    apiPost("toggleFixedExpense", { id }).then(() => loadData()).catch(err => { showToast("오류: " + err.message); loadData(); });
   }
 
   function resetFixedAll() {
@@ -1695,8 +1759,21 @@
     if (!payload.amount) { showToast('금액을 입력해 주세요'); return; }
     closeTxModal();
     if (editId) {
-      apiPost("updateTransaction", { id: editId, patch: payload }).then(() => { showToast("수정되었습니다"); loadData(); }).catch(e => showToast("오류: " + e.message));
+      if (state.data) {
+        [state.data.monthTx, state.data.unconfirmedTx].forEach(arr => {
+          const item = arr && arr.find(x => x.id === editId);
+          if (item) Object.assign(item, payload);
+        });
+        if (payload.confirmStatus === '완료' && state.data.unconfirmedTx) {
+          state.data.unconfirmedTx = state.data.unconfirmedTx.filter(x => x.id !== editId);
+        }
+        saveDashCache(state.data);
+        renderAll();
+      }
+      showToast("수정되었습니다");
+      apiPost("updateTransaction", { id: editId, patch: payload }).then(() => loadData()).catch(e => { showToast("오류: " + e.message); loadData(); });
     } else {
+      showToast("저장 중...");
       apiPost("addTransaction", { tx: payload }).then(() => { showToast("추가되었습니다"); loadData(); }).catch(e => showToast("오류: " + e.message));
     }
   }
@@ -1705,7 +1782,14 @@
     const editId = document.getElementById('txEditId').value;
     if (!editId || !confirm('이 거래 내역을 삭제할까요?')) return;
     closeTxModal();
-    apiPost("deleteTransaction", { id: editId }).then(() => { showToast("삭제되었습니다"); loadData(); }).catch(e => showToast("오류: " + e.message));
+    if (state.data) {
+      state.data.monthTx = (state.data.monthTx || []).filter(x => x.id !== editId);
+      state.data.unconfirmedTx = (state.data.unconfirmedTx || []).filter(x => x.id !== editId);
+      saveDashCache(state.data);
+      renderAll();
+    }
+    showToast("삭제되었습니다");
+    apiPost("deleteTransaction", { id: editId }).then(() => loadData()).catch(e => { showToast("오류: " + e.message); loadData(); });
   }
 
   /* -------------------- 저축·투자 모달 -------------------- */
