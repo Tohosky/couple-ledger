@@ -919,7 +919,7 @@
             <div><label class="text-[12px] font-semibold text-[#6B7684]">예상 금액 (평균/여유분)</label><input id="fxAmt" class="inp mt-1 tnum" value="${f ? f.amount : ""}" placeholder="예: 200000" required /></div>
             <div><label class="text-[12px] font-semibold text-[#6B7684]">결제수단</label><input id="fxMethod" list="pmList" class="inp mt-1" value="${esc(f?.payment_method || pmOpts[0] || "")}" /><datalist id="pmList">${pmOpts.map(p=>`<option value="${esc(p)}"></option>`).join("")}</datalist></div>
           </div>
-          <div><label class="text-[12px] font-semibold text-[#6B7684]">자동매칭 키워드 (쉼표 구분)</label><input id="fxKw" class="inp mt-1" value="${esc(f?.match_keywords || "")}" placeholder="예: 관리비, SKT, 삼성화재" /><p class="text-[11.5px] text-[#8B95A1] mt-1">키워드 일치 시 실결제액 자동 반영</p></div>
+          <div><label class="text-[12px] font-semibold text-[#6B7684]">자동매칭 키워드 (쉼표 구분)</label><input id="fxKw" class="inp mt-1" value="${esc(f?.match_keywords || "")}" placeholder="예: 관리비, 비바리퍼블리카@5900" /><p class="text-[11.5px] text-[#8B95A1] mt-1">@금액 붙이면 같은 금액만 매칭 (예: @5900)</p></div>
           <div class="flex justify-end gap-2 pt-2">
             <button type="button" onclick="closeModal()" class="btn btn-gray">취소</button>
             <button type="submit" class="btn btn-primary px-6">저장</button>
@@ -1062,7 +1062,18 @@
               id: uid("RL"), keyword: origMerch, tx_type: txType, category, budget_override: "", display_name: payload.merchant
             });
           }
-          toast("수정되었습니다");
+          if (linkedFixed) {
+            const fx = state.data.fixed.find(x => x.id === linkedFixed);
+            if (fx && !(fx.match_keywords || "").trim() && payload.merchant.length >= 2) {
+              const rule = `${payload.merchant}@${Math.abs(amt)}`;
+              await rest(`fixed_expenses?id=eq.${encodeURIComponent(linkedFixed)}`, "PATCH", { match_keywords: rule }).catch(() => {});
+              toast(`수정 + 다음 달 자동매칭(${rule}) 등록!`);
+            } else {
+              toast("수정되었습니다");
+            }
+          } else {
+            toast("수정되었습니다");
+          }
         } else {
           payload.id = uid("TX");
           await rest("transactions", "POST", payload);
