@@ -1,4 +1,4 @@
-const CACHE_NAME = 'couple-ledger-v3';
+const CACHE_NAME = 'couple-ledger-v4';
 const SHELL_URLS = [
   '/couple-ledger/',
   '/couple-ledger/index.html',

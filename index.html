@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://script.google.com" crossorigin />
   <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css" media="print" onload="this.media='all'" />
-  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script async onload="window.onChartReady && window.onChartReady()" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
     :root {
       --bg: #F2F4F6;
@@ -569,6 +569,8 @@
       </div>
 
       <!-- 최근 내역 5건 -->
+      <div id="homeRecurringBanner" class="card" style="display:none; background:#F5F9FF; border:1px solid #D0E3FF;"></div>
+
       <div class="card">
         <div class="card-title-row">
           <span class="card-title">최근 거래 내역</span>
@@ -638,10 +640,12 @@
         </div>
       </div>
 
-      <!-- 고정지출 체크리스트 -->
+      <!-- 고정지출·정기거래 체크리스트 -->
+      <div id="investRecurringCard" class="card" style="display:none; background:#F5F9FF; border:1px solid #D0E3FF;"></div>
+
       <div class="card">
         <div class="card-title-row">
-          <span class="card-title">고정지출 납부 체크리스트</span>
+          <span class="card-title">고정지출 · 정기거래 체크리스트</span>
           <button style="border:none; background:#F2F4F6; color:var(--sub); padding:4px 9px; border-radius:8px; font-size:11px; font-weight:700; cursor:pointer;" onclick="resetFixedAll()">월초 초기화</button>
         </div>
         <div id="fixedList"></div>
@@ -800,6 +804,7 @@
       </div>
       <div style="display:flex; gap:8px; margin-top:14px;">
         <button id="txDeleteBtn" class="btn-sm btn-danger" style="display:none;" onclick="removeTxFromModal()">삭제</button>
+        <button id="txRecurringBtn" class="btn-sm btn-ghost" style="display:none;" onclick="registerTxFromModal()">🔄 정기 등록</button>
         <button id="txSaveBtn" class="btn-sm btn-primary" onclick="saveTxFromModal()">저장하기</button>
       </div>
     </div>
@@ -878,7 +883,7 @@
   const INITIAL_URL_TOKEN = new URLSearchParams(window.location.search).get('token') || '';
   const API_URL = 'https://script.google.com/macros/s/AKfycby5heqzZR0tjUTG0bo3RhC6yJfwoNSvFkU6KBWFe7O-LZ1zLnLn9xfIRP9Ullo5YtQ/exec';
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
   async function apiPost(action, body = {}) {
     const res = await fetch(API_URL, {
@@ -937,7 +942,14 @@
   function isLockedTx(tx) { return tx && tx.budgetType === getOtherAllowance(state.activeUser); }
   function isLockedSavings(s) { return s && s.owner === getOtherRole(state.activeUser); }
 
-  window.addEventListener('DOMContentLoaded', () => {
+  window.onChartReady = () => {
+    if (state.data) {
+      renderHomeTab();
+      if (state.currentTab === 'invest') updateSimulator();
+    }
+  };
+
+  function initBoot() {
     populateCategorySelect();
     const savedToken = INITIAL_URL_TOKEN || localStorage.getItem(LS_TOKEN) || '';
 
@@ -951,7 +963,7 @@
     } else {
       document.getElementById('authScreen').style.display = 'flex';
     }
-  });
+  }
 
   function submitAuth() {
     const tk = document.getElementById('authTokenInput').value.trim();
@@ -1207,7 +1219,8 @@
     // 6개월 추이 차트
     renderHomeTrend(d.trend);
 
-    // 최근 5건
+    // 최근 5건 + 반복 거래 감지 배너
+    renderRecurringCards();
     const recent = txs.slice(0, 5);
     const recentEl = document.getElementById('recentTxList');
     if (recent.length === 0) {
@@ -1482,7 +1495,7 @@
     const txs = d.monthTx;
 
     const totalInc = sumBy(txs.filter(t => t.txType === '수입'), t => t.amount);
-    const fixedTotal = sumBy(d.fixedExpenses, f => f.amount);
+    const fixedTotal = sumBy(d.fixedExpenses.filter(f => !/^\[(수입|이체)\]/.test(f.name || '')), f => f.amount);
     const fixedCats = { '주거·공과금': true, '통신·구독': true, '보험·세금': true };
     const varJoint = sumBy(txs.filter(t => t.budgetType === '공동' && t.txType === '지출' && !fixedCats[t.category]), t => t.amount);
     const allowSpent = sumBy(txs.filter(t => (t.budgetType === '남편용돈' || t.budgetType === '아내용돈') && t.txType === '지출'), t => t.amount);
@@ -1694,6 +1707,7 @@
     document.getElementById('txEditId').value = editId || '';
     document.getElementById('txLockBanner').style.display = locked ? 'block' : 'none';
     document.getElementById('txDeleteBtn').style.display = (isEdit && !locked) ? 'block' : 'none';
+    document.getElementById('txRecurringBtn').style.display = (isEdit && !locked) ? 'block' : 'none';
     document.getElementById('txSaveBtn').style.display = locked ? 'none' : 'block';
     document.getElementById('txDateWrap').style.display = isEdit ? 'none' : 'block';
 
@@ -1897,6 +1911,86 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
   }
+
+  function renderRecurringCards() {
+    const cands = (state.data && state.data.recurringCandidates) || [];
+    const homeEl = document.getElementById('homeRecurringBanner');
+    const invEl = document.getElementById('investRecurringCard');
+    if (!cands.length) {
+      if (homeEl) homeEl.style.display = 'none';
+      if (invEl) invEl.style.display = 'none';
+      return;
+    }
+    const html = `
+      <div class="card-title-row" style="margin-bottom:8px;">
+        <span class="card-title" style="color:#1D4ED8;">🔄 반복 거래 감지 (${cands.length}건)</span>
+        <span class="card-sub">자동 분류 · 정기 체크 등록</span>
+      </div>
+      ${cands.map((c, idx) => `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; ${idx > 0 ? 'border-top:1px solid #E2EDFF;' : ''}">
+          <div style="min-width:0;">
+            <div style="font-size:13.5px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+              ${esc(c.merchant)} <span class="badge badge-blue">${esc(c.txType)}</span>
+            </div>
+            <div style="font-size:11.5px; color:var(--sub); margin-top:2px;" class="num">
+              ${fmtWon(c.avgAmount)} · ${esc(c.paymentMethod)} · 매월 ${c.typicalDay}일경 (${c.count}회)
+            </div>
+          </div>
+          <div style="display:flex; gap:5px; flex-shrink:0;">
+            <button onclick="ignoreRecurring('${c.merchantKey}')" style="border:none; background:#E5E7EB; color:#4B5563; padding:6px 9px; border-radius:8px; font-size:11.5px; font-weight:700; cursor:pointer;">무시</button>
+            <button onclick="registerRecurringIdx(${idx})" style="border:none; background:var(--blue); color:#fff; padding:6px 10px; border-radius:8px; font-size:11.5px; font-weight:700; cursor:pointer;">정기 등록</button>
+          </div>
+        </div>
+      `).join('')}`;
+    if (homeEl) { homeEl.innerHTML = html; homeEl.style.display = 'block'; }
+    if (invEl) { invEl.innerHTML = html; invEl.style.display = 'block'; }
+  }
+
+  function registerRecurringIdx(idx) {
+    const cands = (state.data && state.data.recurringCandidates) || [];
+    const c = cands[idx];
+    if (!c) return;
+    if (state.data) {
+      state.data.recurringCandidates = cands.filter((_, i) => i !== idx);
+      saveDashCache(state.data);
+      renderAll();
+    }
+    showToast(`'${c.merchant}' 정기 거래로 등록 중...`);
+    apiPost("registerRecurringTransaction", { item: c })
+      .then(() => { showToast(`'${c.merchant}' 정기 거래·자동분류 등록 완료!`); loadData(); })
+      .catch(e => { showToast("오류: " + e.message); loadData(); });
+  }
+
+  function ignoreRecurring(merchantKey) {
+    if (state.data && state.data.recurringCandidates) {
+      state.data.recurringCandidates = state.data.recurringCandidates.filter(c => c.merchantKey !== merchantKey);
+      saveDashCache(state.data);
+      renderAll();
+    }
+    apiPost("ignoreRecurringCandidate", { merchantKey }).catch(() => {});
+  }
+
+  function registerTxFromModal() {
+    const merchant = document.getElementById('txMerchantIn').value.trim() || '정기 거래';
+    const item = {
+      name: merchant,
+      merchant: merchant,
+      txType: document.getElementById('txTypeIn').value,
+      budgetType: document.getElementById('txBudgetIn').value,
+      amount: Math.abs(Number(document.getElementById('txAmountIn').value || 0)),
+      paymentMethod: document.getElementById('txMethodIn').value.trim() || '계좌',
+      category: document.getElementById('txCatIn').value,
+      payDay: new Date().getDate()
+    };
+    closeTxModal();
+    showToast(`'${merchant}' 정기 거래로 등록 중...`);
+    apiPost("registerRecurringTransaction", { item })
+      .then(() => { showToast(`'${merchant}' 정기 거래·자동분류 등록 완료!`); loadData(); })
+      .catch(e => { showToast("오류: " + e.message); loadData(); });
+  }
+
+  // Chart.js 나 DOMContentLoaded 를 기다리지 않고 첫 프레임에 즉시 캐시 화면 렌더링
+  initBoot();
 </script>
 </body>
 </html>
