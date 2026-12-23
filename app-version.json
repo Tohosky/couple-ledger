@@ -1,8 +1,8 @@
 {
-    "versionCode":  9,
-    "versionName":  "2.6.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.6.0/couple-ledger-release.apk",
-    "notes":  "• 저축 계좌 추가 단순화 (계좌구분·소유자·이름·현재잔액 4칸 필수, 수익률·세율 자동 적용)\n• 자유납입 기본 + 접이식 선택 설정(월납입액·만기일·수익률 직접 조정)\n• 잔액 수정 시 이전 잔액 대비 평가손익/차액 실시간 미리보기\n• 이번 달 실제 저축액·저축률 중심 표시 + 단일 \u0027월 저축 목표액\u0027 설정 버튼 추가",
+    "versionCode":  10,
+    "versionName":  "2.6.1",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.6.1/couple-ledger-release.apk",
+    "notes":  "• \u0027꾹 눌러 빠른 메뉴\u0027 등 불필요한 안내 문구 정리 (기능은 그대로 유지)\n• 고정지출·저축·미확인 배너의 중복 설명 문구 간소화",
     "force":  false,
-    "updatedAt":  "2026-12-23T06:33:54.1166292Z"
+    "updatedAt":  "2026-12-23T07:01:05.7984507Z"
 }
