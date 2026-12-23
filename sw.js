@@ -1,4 +1,4 @@
-const CACHE_NAME = 'couple-ledger-v4';
+const CACHE_NAME = 'couple-ledger-v5';
 const SHELL_URLS = [
   '/couple-ledger/',
   '/couple-ledger/index.html',
@@ -30,12 +30,14 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.includes('script.google.com') || url.includes('script.googleusercontent.com')) {
     return;
   }
+  const isNav = e.request.mode === 'navigate' || (e.request.headers.get('accept') || '').includes('text/html');
   e.respondWith(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.match(e.request).then((cached) => {
+      cache.match(e.request, { ignoreSearch: isNav }).then((cached) => {
         const netFetch = fetch(e.request).then((resp) => {
           if (resp && (resp.status === 200 || resp.type === 'opaque')) {
-            cache.put(e.request, resp.clone()).catch(() => {});
+            const key = isNav ? '/couple-ledger/' : e.request;
+            cache.put(key, resp.clone()).catch(() => {});
           }
           return resp;
         }).catch(() => cached);

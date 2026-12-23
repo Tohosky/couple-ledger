@@ -956,7 +956,10 @@
     if (savedToken) {
       state.token = savedToken;
       state.activeUser = localStorage.getItem(LS_USER) || '남편';
-      if (INITIAL_URL_TOKEN) localStorage.setItem(LS_TOKEN, INITIAL_URL_TOKEN);
+      if (INITIAL_URL_TOKEN) {
+        localStorage.setItem(LS_TOKEN, INITIAL_URL_TOKEN);
+        try { history.replaceState(null, '', '/couple-ledger/'); } catch (e) {}
+      }
       showApp();
       hydrateFromCache('');
       loadData();
