@@ -1,8 +1,8 @@
 {
-    "versionCode":  10,
-    "versionName":  "2.6.1",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.6.1/couple-ledger-release.apk",
-    "notes":  "• \u0027꾹 눌러 빠른 메뉴\u0027 등 불필요한 안내 문구 정리 (기능은 그대로 유지)\n• 고정지출·저축·미확인 배너의 중복 설명 문구 간소화",
+    "versionCode":  11,
+    "versionName":  "2.7.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.7.0/couple-ledger-release.apk",
+    "notes":  "• 토스 중계 알림(롯데카드 5만원 미만 소액 결제 포함) 실제 카드명·가맹점 정확 파싱 및 동시 중복 완벽 차단\n• 법인명→브랜드 자동 별칭(비케이알→버거킹 등) 및 수정 시 \u0027앞으로 자동 정리\u0027 학습 기능 추가\n• 홈 남편·아내 용돈 카드 클릭 시 사용 내역+카테고리 요약 화면으로 이동\n• 예산구분(용돈)과 지출 카테고리 완전 분리 및 브랜드 자동분류 규칙 32건 추가",
     "force":  false,
-    "updatedAt":  "2026-12-23T07:01:05.7984507Z"
+    "updatedAt":  "2026-12-23T23:16:22.1057636Z"
 }
