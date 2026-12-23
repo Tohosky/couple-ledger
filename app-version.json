@@ -1,8 +1,8 @@
 {
-    "versionCode":  12,
-    "versionName":  "2.8.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.8.0/couple-ledger-release.apk",
-    "notes":  "• 남편/아내 → 희찬/지혜 표시 이름 전체 통일 (DB 권한·데이터 100% 안전 유지)\n• 고정지출: 불필요한 상태(미납/완료) 제거, 납부일 \u0027변동(0)\u0027 지원, 예상 금액·결제수단 칩 추가\n• 모든 삭제 버튼에 실수 방지 확인 팝업 추가\n• 금액 입력 시 실시간 콤마·만원 미리보기 표시\n• 홈 공동 생활비 빈 항목(0원) 숨김 및 달력에 저축 금액(파랑) 표시",
+    "versionCode":  13,
+    "versionName":  "2.8.1",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.8.1/couple-ledger-release.apk",
+    "notes":  "• 고정지출 자동매칭 \u0027키워드@금액\u0027 지원 (예: 비바리퍼블리카@5900 → 토스프라임만 정확 매칭, 오차 허용은 @금액~오차)\n• 이미 완료된 달의 고정지출 중복 자동매칭 방지\n• 거래 수정에서 고정지출을 처음 연결하면 키워드(가맹점@금액) 자동 학습",
     "force":  false,
-    "updatedAt":  "2026-12-23T23:30:29.9867476Z"
+    "updatedAt":  "2026-12-23T23:53:50.4004294Z"
 }
