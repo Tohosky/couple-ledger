@@ -1,8 +1,8 @@
 {
-    "versionCode":  11,
-    "versionName":  "2.7.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.7.0/couple-ledger-release.apk",
-    "notes":  "• 토스 중계 알림(롯데카드 5만원 미만 소액 결제 포함) 실제 카드명·가맹점 정확 파싱 및 동시 중복 완벽 차단\n• 법인명→브랜드 자동 별칭(비케이알→버거킹 등) 및 수정 시 \u0027앞으로 자동 정리\u0027 학습 기능 추가\n• 홈 남편·아내 용돈 카드 클릭 시 사용 내역+카테고리 요약 화면으로 이동\n• 예산구분(용돈)과 지출 카테고리 완전 분리 및 브랜드 자동분류 규칙 32건 추가",
+    "versionCode":  12,
+    "versionName":  "2.8.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.8.0/couple-ledger-release.apk",
+    "notes":  "• 남편/아내 → 희찬/지혜 표시 이름 전체 통일 (DB 권한·데이터 100% 안전 유지)\n• 고정지출: 불필요한 상태(미납/완료) 제거, 납부일 \u0027변동(0)\u0027 지원, 예상 금액·결제수단 칩 추가\n• 모든 삭제 버튼에 실수 방지 확인 팝업 추가\n• 금액 입력 시 실시간 콤마·만원 미리보기 표시\n• 홈 공동 생활비 빈 항목(0원) 숨김 및 달력에 저축 금액(파랑) 표시",
     "force":  false,
-    "updatedAt":  "2026-12-23T23:16:22.1057636Z"
+    "updatedAt":  "2026-12-23T23:30:29.9867476Z"
 }
