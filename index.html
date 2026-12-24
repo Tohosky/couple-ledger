@@ -89,6 +89,9 @@
     const otherRole = r => r === "남편" ? "아내" : "남편";
     const otherAllow = r => r === "남편" ? "아내용돈" : "남편용돈";
     const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+    const KRX_CODE_RE = /^[0-9][0-9A-Z]{5}$/;
+    const normTicker = raw => String(raw || "").trim().toUpperCase().replace(/\.(KS|KQ)$/i, "").replace(/^(KRW|USDT)-/i, "");
+    const isValidKrTicker = t => KRX_CODE_RE.test(normTicker(t));
     const won = n => Number(n || 0).toLocaleString("ko-KR") + "원";
     const shortWon = n => {
       const a = Math.abs(Number(n || 0)), s = n < 0 ? "-" : "";
@@ -206,25 +209,34 @@
       });
     }
 
+    let _refreshPromise = null;
     async function ensureSession() {
       if (!state.session) throw new Error("UNAUTHORIZED");
       if (state.session.exp - Math.floor(Date.now() / 1000) > 120) return state.session;
-      const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
-        method: "POST",
-        headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: state.session.refreshToken })
-      });
-      if (!res.ok) { saveSession(null); throw new Error("UNAUTHORIZED"); }
-      const j = await res.json();
-      const role = j.user?.app_metadata?.couple_role || state.session.role;
-      saveSession({
-        ...state.session,
-        accessToken: j.access_token,
-        refreshToken: j.refresh_token,
-        role,
-        exp: Math.floor(Date.now() / 1000) + (j.expires_in || 3600)
-      });
-      return state.session;
+      if (_refreshPromise) return _refreshPromise;
+      _refreshPromise = (async () => {
+        try {
+          const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+            method: "POST",
+            headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+            body: JSON.stringify({ refresh_token: state.session.refreshToken })
+          });
+          if (!res.ok) { saveSession(null); throw new Error("UNAUTHORIZED"); }
+          const j = await res.json();
+          const role = j.user?.app_metadata?.couple_role || state.session.role;
+          saveSession({
+            ...state.session,
+            accessToken: j.access_token,
+            refreshToken: j.refresh_token,
+            role,
+            exp: Math.floor(Date.now() / 1000) + (j.expires_in || 3600)
+          });
+          return state.session;
+        } finally {
+          _refreshPromise = null;
+        }
+      })();
+      return _refreshPromise;
     }
 
     async function rest(path, method = "GET", body = null, prefer = "return=minimal") {
@@ -352,7 +364,8 @@
       }
       const [y, m] = state.month.split("-");
       const cf = computeCashFlow();
-      const unpaid = state.data.fixed.length - cf.fixedDone;
+      const expFixedTotal = state.data.fixed.filter(f => !/^\[(수입|이체)\]/.test(f.name)).length;
+      const unpaid = Math.max(0, expFixedTotal - cf.fixedDone);
       const tabs = [
         ["dashboard", "📊 대시보드"],
         ["fixed", `📌 고정지출${unpaid > 0 ? ` (${unpaid})` : ""}`],
@@ -422,10 +435,16 @@
       const hcBud = budgets.filter(b => b.budget_type === "남편용돈").reduce((s, b) => s + Number(b.target_amount), 0);
       const jhBud = budgets.filter(b => b.budget_type === "아내용돈").reduce((s, b) => s + Number(b.target_amount), 0);
       const prevYm = shiftYm(state.month, -1);
+      const fixedById = Object.fromEntries(state.data.fixed.map(f => [f.id, f]));
       const prevCat = {};
       state.data.allTx.filter(t => t.month === prevYm && t.tx_type === "지출" && t.budget_type === "공동")
-        .forEach(t => { prevCat[t.category] = (prevCat[t.category] || 0) + Number(t.amount); });
-      const fixedById = Object.fromEntries(state.data.fixed.map(f => [f.id, f]));
+        .forEach(t => {
+          let cat = t.category;
+          if (cat === "고정지출" && t.linked_fixed_id && fixedById[t.linked_fixed_id]) {
+            cat = inferFixedCat(fixedById[t.linked_fixed_id].name, fixedById[t.linked_fixed_id].match_keywords);
+          }
+          prevCat[cat] = (prevCat[cat] || 0) + Number(t.amount);
+        });
       const linkedFixedIds = new Set(cf.mTx.filter(t => t.tx_type === "지출" && t.linked_fixed_id).map(t => t.linked_fixed_id));
       const curCat = {};
       const planCat = {};
@@ -530,12 +549,13 @@
               <button onclick="switchTab('tx')" class="text-[12.5px] font-semibold text-[#3182F6]">전체 보기 ›</button>
             </div>
             ${cf.mTx.filter(t => t.tx_type !== "이체").slice(0, 7).map(t => {
-              const cls = t.tx_type === "수입" ? "text-[#00B87C]" : t.tx_type === "저축" ? "text-[#3182F6]" : "";
-              const sign = t.tx_type === "수입" ? "+" : "-";
+              const isRefund = t.tx_type === "지출" && Number(t.amount) < 0;
+              const cls = t.tx_type === "수입" || isRefund ? "text-[#00B87C]" : t.tx_type === "저축" ? "text-[#3182F6]" : "";
+              const sign = t.tx_type === "수입" || isRefund ? "+" : "-";
               return `
-                <div onclick="openTxModal('${esc(t.id)}')" class="flex items-center justify-between py-2 border-b border-[#F4F6F8] last:border-b-0 cursor-pointer hover:bg-[#FAFBFD] rounded-lg px-2 -mx-2">
+                <div data-id="${esc(t.id)}" onclick="openTxModal(this.dataset.id)" class="flex items-center justify-between py-2 border-b border-[#F4F6F8] last:border-b-0 cursor-pointer hover:bg-[#FAFBFD] rounded-lg px-2 -mx-2">
                   <div class="min-w-0">
-                    <div class="text-[14px] font-medium truncate">${esc(t.merchant)}</div>
+                    <div class="text-[14px] font-medium truncate">${esc(t.merchant)}${isRefund ? ` <span class="badge bg-[#E6F8F2] text-[#00A36C] ml-1">취소/환불</span>` : ""}</div>
                     <div class="text-[12px] text-[#8B95A1]">${kstDate(t.occurred_at)} · ${esc(dBudgetShort(t.budget_type))} · ${esc(t.payment_method)} · ${esc(t.category)}</div>
                   </div>
                   <div class="font-semibold tnum ${cls} shrink-0 ml-3">${sign}${won(Math.abs(t.amount))}</div>
@@ -549,7 +569,9 @@
 
     function renderFixed(cf) {
       const m = Number(state.month.split("-")[1]);
-      const sorted = [...state.data.fixed].sort((a, b) => (a.pay_day === 0 ? 99 : a.pay_day) - (b.pay_day === 0 ? 99 : b.pay_day));
+      const sorted = [...state.data.fixed]
+        .filter(f => !/^\[(수입|이체)\]/.test(f.name))
+        .sort((a, b) => (a.pay_day === 0 ? 99 : a.pay_day) - (b.pay_day === 0 ? 99 : b.pay_day));
       const logMap = Object.fromEntries(state.data.fixedLogs.map(l => [l.fixed_id, l]));
       const pct = cf.fixedEff > 0 ? Math.min(100, Math.round(cf.fixedPaid * 100 / cf.fixedEff)) : 0;
 
@@ -595,7 +617,7 @@
                   return `
                     <tr>
                       <td>
-                        <input type="checkbox" ${done ? "checked" : ""} onchange="toggleFixed('${esc(f.id)}', this.checked)" class="w-4 h-4 accent-[#00B87C] cursor-pointer" />
+                        <input type="checkbox" ${done ? "checked" : ""} data-id="${esc(f.id)}" onchange="toggleFixed(this.dataset.id, this.checked)" class="w-4 h-4 accent-[#00B87C] cursor-pointer" />
                       </td>
                       <td>
                         <div class="font-semibold ${done ? 'line-through text-[#8B95A1]' : ''}">${esc(f.name)}</div>
@@ -614,8 +636,8 @@
                         ${hasAct && diff !== 0 ? `<div class="text-[11.5px] font-semibold ${diff > 0 ? 'text-[#F04452]' : 'text-[#00A36C]'}">예상대비 ${diff > 0 ? "+" : ""}${shortWon(diff)}</div>` : ""}
                       </td>
                       <td class="text-right whitespace-nowrap">
-                        <button onclick="openFixedModal('${esc(f.id)}')" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button>
-                        <button onclick="deleteFixed('${esc(f.id)}','${esc(f.name)}')" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>
+                        <button data-id="${esc(f.id)}" onclick="openFixedModal(this.dataset.id)" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button>
+                        <button data-id="${esc(f.id)}" data-name="${esc(f.name)}" onclick="deleteFixed(this.dataset.id,this.dataset.name)" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>
                       </td>
                     </tr>
                   `;
@@ -654,7 +676,11 @@
                   <button onclick="state.txFilterType='${k}';render()" class="px-2.5 py-1 rounded-lg text-[12.5px] font-semibold ${state.txFilterType===k?'bg-white text-[#3182F6] shadow-sm':'text-[#6B7684]'}">${k}</button>
                 `).join("")}
               </div>
-              <input value="${esc(state.txSearch)}" oninput="state.txSearch=this.value;render()" placeholder="가맹점·카테고리·메모 검색" class="inp w-56 py-1.5" />
+              <input id="txSearchInp" value="${esc(state.txSearch)}" oninput="onSearchInput('txSearch',this)" placeholder="가맹점·카테고리·메모 검색" class="inp w-56 py-1.5" />
+              <label class="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#6B7684] bg-[#F3F5F7] rounded-xl px-3 py-1.5 cursor-pointer whitespace-nowrap">
+                <input type="checkbox" ${state.hideTransfers ? "checked" : ""} onchange="state.hideTransfers=this.checked;render()" class="accent-[#3182F6]" />
+                <span>이체 숨기기</span>
+              </label>
             </div>
             <button onclick="openTxModal()" class="btn btn-primary">+ 거래 입력</button>
           </div>
@@ -683,12 +709,13 @@
               <tbody>
                 ${filtered.map(t => {
                   const locked = t.budget_type === otherAllow(state.session.role);
-                  const bClr = t.tx_type === "수입" ? "bg-[#E6F8F2] text-[#00A36C]" : t.tx_type === "저축" ? "bg-[#EBF4FF] text-[#3182F6]" : t.tx_type === "이체" ? "bg-[#F3F5F7] text-[#8B95A1]" : "bg-[#FFEBEE] text-[#F04452]";
-                  const sign = t.tx_type === "수입" ? "+" : t.tx_type === "이체" ? "" : "-";
+                  const isRefund = t.tx_type === "지출" && Number(t.amount) < 0;
+                  const bClr = t.tx_type === "수입" || isRefund ? "bg-[#E6F8F2] text-[#00A36C]" : t.tx_type === "저축" ? "bg-[#EBF4FF] text-[#3182F6]" : t.tx_type === "이체" ? "bg-[#F3F5F7] text-[#8B95A1]" : "bg-[#FFEBEE] text-[#F04452]";
+                  const sign = t.tx_type === "수입" || isRefund ? "+" : t.tx_type === "이체" ? "" : "-";
                   return `
                     <tr>
                       <td class="tnum text-[#4E5968] whitespace-nowrap">${kstDate(t.occurred_at)}</td>
-                      <td><span class="badge ${bClr}">${esc(t.tx_type)}</span></td>
+                      <td><span class="badge ${bClr}">${isRefund ? "취소/환불" : esc(t.tx_type)}</span></td>
                       <td class="text-[#4E5968] whitespace-nowrap">${esc(dBudgetShort(t.budget_type))}</td>
                       <td>
                         <div class="font-medium">${locked ? "🔒 " : ""}${esc(t.merchant)}</div>
@@ -697,10 +724,10 @@
                       </td>
                       <td class="whitespace-nowrap">${esc(catIcon(t.category))} ${esc(t.category)}</td>
                       <td class="text-[#4E5968] whitespace-nowrap">${esc(t.payment_method)}</td>
-                      <td class="text-right font-bold tnum whitespace-nowrap ${t.tx_type==='수입'?'text-[#00B87C]':t.tx_type==='저축'?'text-[#3182F6]':''}">${sign}${won(Math.abs(t.amount))}</td>
+                      <td class="text-right font-bold tnum whitespace-nowrap ${t.tx_type==='수입'||isRefund?'text-[#00B87C]':t.tx_type==='저축'?'text-[#3182F6]':''}">${sign}${won(Math.abs(t.amount))}</td>
                       <td class="text-right whitespace-nowrap">
-                        <button onclick="openTxModal('${esc(t.id)}')" class="btn btn-soft py-1 px-2.5 text-[12px]">${locked ? "보기" : "수정"}</button>
-                        ${locked ? "" : `<button onclick="deleteTx('${esc(t.id)}','${esc(t.merchant)}',${Math.abs(t.amount)})" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>`}
+                        <button data-id="${esc(t.id)}" onclick="openTxModal(this.dataset.id)" class="btn btn-soft py-1 px-2.5 text-[12px]">${locked ? "보기" : "수정"}</button>
+                        ${locked ? "" : `<button data-id="${esc(t.id)}" data-name="${esc(t.merchant)}" data-amt="${Math.abs(t.amount)}" onclick="deleteTx(this.dataset.id,this.dataset.name,Number(this.dataset.amt))" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>`}
                       </td>
                     </tr>
                   `;
@@ -847,35 +874,35 @@
       const penW = state.data.savings.filter(s => (s.account_type === "연금저축" || s.account_type === "IRP") && s.owner === "아내").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
 
       const allAccs = state.data.savings.filter(s => state.pfOwnerFilter === "ALL" || s.owner === state.pfOwnerFilter);
-      const ownerAccIds = new Set(allAccs.map(s => s.id));
-      const ownerHoldings = state.data.holdings.filter(h => ownerAccIds.has(h.account_id));
       const visibleAccs = allAccs.filter(s => {
         if (state.pfTypeFilter === "ALL") return true;
         if (state.pfTypeFilter === "TAX") return TAX_ADV_TYPES.includes(s.account_type);
         if (state.pfTypeFilter === "INVEST") return INVEST_ONLY_TYPES.includes(s.account_type) || s.account_type === "일반ETF";
         return SAVINGS_ONLY_TYPES.includes(s.account_type);
       });
-      const totalEval = allAccs.reduce((a, s) => a + effAccVal(s), 0);
-      const totalHoldEval = ownerHoldings.reduce((a, h) => a + holdEvalKrw(h), 0);
-      const totalHoldInv = ownerHoldings.reduce((a, h) => a + holdInvKrw(h), 0);
+      const visibleAccIds = new Set(visibleAccs.map(s => s.id));
+      const visibleHoldings = state.data.holdings.filter(h => visibleAccIds.has(h.account_id));
+      const totalEval = visibleAccs.reduce((a, s) => a + effAccVal(s), 0);
+      const totalHoldEval = visibleHoldings.reduce((a, h) => a + holdEvalKrw(h), 0);
+      const totalHoldInv = visibleHoldings.reduce((a, h) => a + holdInvKrw(h), 0);
       const totalPl = totalHoldEval - totalHoldInv;
       const totalPlPct = totalHoldInv > 0 ? (totalPl * 100 / totalHoldInv).toFixed(2) : "0.00";
-      const totalDivYr = state.data.dividends.filter(d => ownerAccIds.has(d.account_id) && d.month.startsWith(yearPrefix)).reduce((a, d) => a + Number(d.amount_krw || 0), 0);
+      const totalDivYr = state.data.dividends.filter(d => visibleAccIds.has(d.account_id) && d.month.startsWith(yearPrefix)).reduce((a, d) => a + Number(d.amount_krw || 0), 0);
 
-      const krSum = state.data.holdings.filter(h => h.market === "KR").reduce((a, h) => a + holdEvalKrw(h), 0);
-      const usSum = state.data.holdings.filter(h => h.market === "US").reduce((a, h) => a + holdEvalKrw(h), 0);
-      const crSum = state.data.holdings.filter(h => h.market === "CRYPTO").reduce((a, h) => a + holdEvalKrw(h), 0);
-      const cashKrwSum = allAccs.reduce((a, s) => a + Number(s.cash_balance || 0), 0);
-      const cashUsdKrwSum = allAccs.reduce((a, s) => a + Math.round(Number(s.cash_balance_usd || 0) * state.data.fxRate), 0);
+      const krSum = visibleHoldings.filter(h => h.market === "KR").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const usSum = visibleHoldings.filter(h => h.market === "US").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const crSum = visibleHoldings.filter(h => h.market === "CRYPTO").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const cashKrwSum = visibleAccs.reduce((a, s) => a + Number(s.cash_balance || 0), 0);
+      const cashUsdKrwSum = visibleAccs.reduce((a, s) => a + Math.round(Number(s.cash_balance_usd || 0) * state.data.fxRate), 0);
       const cashSum = cashKrwSum + cashUsdKrwSum;
-      const savOnlySum = allAccs.filter(s => !isInvestType(s.account_type)).reduce((a, s) => a + Number(s.current_value || 0), 0);
+      const savOnlySum = visibleAccs.filter(s => !isInvestType(s.account_type)).reduce((a, s) => a + Number(s.current_value || 0), 0);
       const allocSlices = state.pfAllocMode === "currency" ? [
-        { label: "원화 (KRW)", val: krSum + state.data.holdings.filter(h => h.market === "CRYPTO" && h.currency !== "USD").reduce((a, h) => a + holdEvalKrw(h), 0) + cashKrwSum + savOnlySum, color: "#3182F6" },
-        { label: "달러 (USD)", val: usSum + state.data.holdings.filter(h => h.market === "CRYPTO" && h.currency === "USD").reduce((a, h) => a + holdEvalKrw(h), 0) + cashUsdKrwSum, color: "#00B87C" }
+        { label: "원화 (KRW)", val: krSum + visibleHoldings.filter(h => h.market === "CRYPTO" && h.currency !== "USD").reduce((a, h) => a + holdEvalKrw(h), 0) + cashKrwSum + savOnlySum, color: "#3182F6" },
+        { label: "달러 (USD)", val: usSum + visibleHoldings.filter(h => h.market === "CRYPTO" && h.currency === "USD").reduce((a, h) => a + holdEvalKrw(h), 0) + cashUsdKrwSum, color: "#00B87C" }
       ] : state.pfAllocMode === "type" ? [
-        { label: "절세 (ISA·연금)", val: allAccs.filter(s => TAX_ADV_TYPES.includes(s.account_type)).reduce((a, s) => a + effAccVal(s), 0), color: "#00B87C" },
-        { label: "일반 주식·ETF", val: allAccs.filter(s => s.account_type === "일반주식" || s.account_type === "일반ETF").reduce((a, s) => a + effAccVal(s), 0), color: "#3182F6" },
-        { label: "가상화폐", val: allAccs.filter(s => s.account_type === "가상화폐").reduce((a, s) => a + effAccVal(s), 0), color: "#7C3AED" },
+        { label: "절세 (ISA·연금)", val: visibleAccs.filter(s => TAX_ADV_TYPES.includes(s.account_type)).reduce((a, s) => a + effAccVal(s), 0), color: "#00B87C" },
+        { label: "일반 주식·ETF", val: visibleAccs.filter(s => s.account_type === "일반주식" || s.account_type === "일반ETF").reduce((a, s) => a + effAccVal(s), 0), color: "#3182F6" },
+        { label: "가상화폐", val: visibleAccs.filter(s => s.account_type === "가상화폐").reduce((a, s) => a + effAccVal(s), 0), color: "#7C3AED" },
         { label: "저축 (예적금·파킹)", val: savOnlySum, color: "#F59E0B" }
       ] : [
         { label: "국내 주식·ETF", val: krSum, color: "#3182F6" },
@@ -887,19 +914,19 @@
       const last6 = [5,4,3,2,1,0].map(d => shiftYm(state.month, -d));
       const snapSeries = last6.map(ym => ({
         month: ym,
-        eval: state.data.snapshots.filter(s => s.month === ym).reduce((a, s) => a + Number(s.eval_value || 0), 0)
+        eval: state.data.snapshots.filter(s => s.month === ym && visibleAccIds.has(s.account_id)).reduce((a, s) => a + Number(s.eval_value || 0), 0)
       })).filter(x => x.eval > 0);
       const schedMap = Object.fromEntries((state.data.divSchedules || []).map(ds => [ds.symbol_key, ds]));
-      const accMapById = Object.fromEntries(allAccs.map(a => [a.id, a]));
+      const accMapById = Object.fromEntries(visibleAccs.map(a => [a.id, a]));
       const divTaxRate = (accType, market) => {
         if (TAX_ADV_TYPES.includes(accType)) return 0; // ISA·연금·IRP 과세이연/비과세
         return market === "US" ? 0.15 : 0.154;
       };
-      // Build 1..12 monthly dividend projection from holdings' ex-dividend schedules (after tax)
+      // Build 1..12 monthly dividend projection from filtered holdings' ex-dividend schedules (after tax)
       const estMonthMap = {};
       for (let m = 1; m <= 12; m++) estMonthMap[String(m).padStart(2, "0")] = 0;
       let estAnnualDivTotal = 0;
-      for (const h of state.data.holdings) {
+      for (const h of visibleHoldings) {
         const ds = schedMap[`${h.market}:${String(h.ticker).toUpperCase()}`];
         if (!ds || !Array.isArray(ds.events_json) || ds.events_json.length === 0) continue;
         const acc = accMapById[h.account_id];
@@ -919,7 +946,7 @@
       const divDisplayTotal = hasAutoSched ? estAnnualDivTotal : totalDivYr;
       const divSeries = hasAutoSched
         ? last6.map(ym => ({ month: ym, amt: estMonthMap[ym.slice(5, 7)] || 0 }))
-        : last6.map(ym => ({ month: ym, amt: state.data.dividends.filter(d => d.month === ym).reduce((a, d) => a + Number(d.amount_krw || 0), 0) }));
+        : last6.map(ym => ({ month: ym, amt: state.data.dividends.filter(d => d.month === ym && visibleAccIds.has(d.account_id)).reduce((a, d) => a + Number(d.amount_krw || 0), 0) }));
 
       return `
         <div class="space-y-5">
@@ -939,7 +966,7 @@
               <div class="text-[13px] text-[#6B7684] font-medium">총 저축 · 투자 자산 (USD/KRW ${Number(state.data.fxRate).toFixed(1)}원 · 저축률 ${cf.saveRate}%)</div>
               <div class="flex flex-wrap items-baseline gap-3 mt-1">
                 <span class="text-3xl font-bold tnum">${won(totalEval)}</span>
-                ${state.data.holdings.length > 0 ? `<span class="text-[15px] font-bold tnum ${totalPl>=0?'text-[#00A36C]':'text-[#F04452]'}">${totalPl>=0?'+':''}${won(totalPl)} (${totalPl>=0?'+':''}${totalPlPct}%)</span>` : ""}
+                ${visibleHoldings.length > 0 ? `<span class="text-[15px] font-bold tnum ${totalPl>=0?'text-[#00A36C]':'text-[#F04452]'}">${totalPl>=0?'+':''}${won(totalPl)} (${totalPl>=0?'+':''}${totalPlPct}%)</span>` : ""}
                 ${divDisplayTotal > 0 ? `<span class="badge bg-[#E6F8F2] text-[#00A36C] tnum">${hasAutoSched ? "예상 연배당" : selYear + " 배당"} +${won(divDisplayTotal)}</span>` : ""}
               </div>
             </div>
@@ -1014,8 +1041,12 @@
               const accPl = accHoldEval - accHoldInv;
               const accPlPct = accHoldInv > 0 ? (accPl * 100 / accHoldInv).toFixed(2) : "0.00";
               const effVal = effAccVal(s);
-              const annDep = effAnnualDep(s, yrByAcc, selYear);
-              const limitMax = s.account_type === "중개형ISA" ? 20000000 : 9000000;
+              const isIsa = s.account_type === "중개형ISA";
+              const hasIsaCarry = isIsa && Number(s.open_year) > 2000 && Number(s.open_year) < selYear;
+              const annDep = isIsa ? (Number(s.prior_total_deposit || 0) + effAnnualDep(s, yrByAcc, selYear)) : effAnnualDep(s, yrByAcc, selYear);
+              const limitMax = isIsa
+                ? (Number(s.open_year) > 2000 ? Math.min(100000000, 20000000 * Math.max(1, selYear - Number(s.open_year) + 1)) : 20000000)
+                : 9000000;
 
               if (!inv) {
                 return `
@@ -1033,7 +1064,7 @@
                     </div>
                     <div class="flex items-center gap-3">
                       <span class="text-xl font-bold tnum">${won(effVal)}</span>
-                      <button onclick="openSavingsModal('${esc(s.id)}')" class="btn btn-soft py-1.5 px-3 text-[12.5px]">${locked ? "보기" : "수정"}</button>
+                      <button data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)" class="btn btn-soft py-1.5 px-3 text-[12.5px]">${locked ? "보기" : "수정"}</button>
                     </div>
                   </div>
                 `;
@@ -1050,7 +1081,7 @@
                       </div>
                       <div class="flex flex-wrap items-center gap-3 mt-1.5 text-[12.5px] text-[#6B7684] tnum">
                         <span>예수금 <strong>${won(s.cash_balance || 0)}</strong>${Number(s.cash_balance_usd || 0) > 0 ? ` + <strong>$${Number(s.cash_balance_usd).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}</strong>` : ""}</span>
-                        ${tax ? `<span>· 올해 납입 <strong>${shortWon(annDep)}</strong> / ${shortWon(limitMax)}</span>` : ""}
+                        ${tax ? `<span>· ${hasIsaCarry ? "이월 한도" : "올해 납입"} <strong>${shortWon(annDep)}</strong> / ${shortWon(limitMax)}</span>` : ""}
                         ${s.maturity_date ? `<span>· 만기 ${esc(s.maturity_date)}</span>` : ""}
                       </div>
                     </div>
@@ -1059,11 +1090,11 @@
                         <div class="text-xl font-bold tnum">${won(effVal)}</div>
                         ${accH.length > 0 ? `<div class="text-[12px] font-semibold tnum ${accPl>=0?'text-[#00A36C]':'text-[#F04452]'}">${accPl>=0?'+':''}${shortWon(accPl)} (${accPl>=0?'+':''}${accPlPct}%)</div>` : ""}
                       </div>
-                      ${locked ? `<button onclick="openSavingsModal('${esc(s.id)}')" class="btn btn-gray py-1.5 px-3 text-[12px]">보기</button>` : `
-                        <button onclick="openScreenshotModal('${esc(s.id)}')" class="btn bg-[#EEF2FF] text-[#4F46E5] py-1.5 px-3 text-[12px]">📸 잔고 캡처</button>
-                        <button onclick="openHoldingModal(null,'${esc(s.id)}')" class="btn btn-primary py-1.5 px-3 text-[12px]">+ 종목</button>
-                        <button onclick="openDividendModal('${esc(s.id)}')" class="btn bg-[#E6F8F2] text-[#00A36C] py-1.5 px-3 text-[12px]">+ 배당</button>
-                        <button onclick="openSavingsModal('${esc(s.id)}')" class="btn btn-gray py-1.5 px-3 text-[12px]">수정</button>
+                      ${locked ? `<button data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)" class="btn btn-gray py-1.5 px-3 text-[12px]">보기</button>` : `
+                        <button data-id="${esc(s.id)}" onclick="openScreenshotModal(this.dataset.id)" class="btn bg-[#EEF2FF] text-[#4F46E5] py-1.5 px-3 text-[12px]">📸 잔고 캡처</button>
+                        <button data-id="${esc(s.id)}" onclick="openHoldingModal(null,this.dataset.id)" class="btn btn-primary py-1.5 px-3 text-[12px]">+ 종목</button>
+                        <button data-id="${esc(s.id)}" onclick="openDividendModal(this.dataset.id)" class="btn bg-[#E6F8F2] text-[#00A36C] py-1.5 px-3 text-[12px]">+ 배당</button>
+                        <button data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)" class="btn btn-gray py-1.5 px-3 text-[12px]">수정</button>
                       `}
                     </div>
                   </div>
@@ -1096,7 +1127,7 @@
                               <td class="text-right tnum font-semibold ${pl>=0?'text-[#00A36C]':'text-[#F04452]'}">${pl>=0?'+':''}${shortWon(pl)} (${pl>=0?'+':''}${pct}%)</td>
                               <td class="text-right text-[12px] tnum">${Number(h.target_weight)>0 ? `${curW.toFixed(1)}% / ${Number(h.target_weight)}%<div class="font-semibold ${tDiff>10000?'text-[#3182F6]':tDiff<-10000?'text-[#D97706]':'text-[#00A36C]'}">${Math.abs(tDiff)<10000?'적정':(tDiff>0?'+'+shortWon(tDiff)+' 매수':shortWon(tDiff)+' 축소')}</div>` : `${curW.toFixed(1)}%`}</td>
                               <td class="text-right whitespace-nowrap">
-                                ${locked ? "-" : `<button onclick="openHoldingModal('${esc(h.id)}')" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button><button onclick="deleteHolding('${esc(h.id)}','${esc(h.name)}')" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>`}
+                                ${locked ? "-" : `<button data-id="${esc(h.id)}" onclick="openHoldingModal(this.dataset.id)" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button><button data-id="${esc(h.id)}" data-name="${esc(h.name)}" onclick="deleteHolding(this.dataset.id,this.dataset.name)" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>`}
                               </td>
                             </tr>
                           `;
@@ -1125,7 +1156,7 @@
             ${state.data.customCats.map(c => `
               <div class="border border-[#ECEFF2] rounded-xl p-3 flex items-center justify-between">
                 <div><span class="text-lg mr-2">${esc(c.icon)}</span><strong>${esc(c.name)}</strong> <span class="badge bg-[#F3F5F7] text-[#6B7684] ml-1">${esc(c.tx_type)}</span></div>
-                <button onclick="deleteCustomCat('${esc(c.id)}','${esc(c.name)}')" class="text-[12px] text-[#F04452] font-semibold">삭제</button>
+                <button data-id="${esc(c.id)}" data-name="${esc(c.name)}" onclick="deleteCustomCat(this.dataset.id,this.dataset.name)" class="text-[12px] text-[#F04452] font-semibold">삭제</button>
               </div>
             `).join("") || `<div class="text-[13px] text-[#8B95A1] col-span-full py-4">추가된 카테고리가 없습니다.</div>`}
           </div>
@@ -1150,8 +1181,8 @@
                   <td><span class="badge bg-[#F3F5F7] text-[#4E5968]">${esc(p.method_type)}</span></td>
                   <td>${esc(dBudget(p.default_budget))}</td>
                   <td class="text-right whitespace-nowrap">
-                    <button onclick="openPmModal('${esc(p.id)}')" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button>
-                    <button onclick="deletePm('${esc(p.id)}','${esc(p.name)}')" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>
+                    <button data-id="${esc(p.id)}" onclick="openPmModal(this.dataset.id)" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button>
+                    <button data-id="${esc(p.id)}" data-name="${esc(p.name)}" onclick="deletePm(this.dataset.id,this.dataset.name)" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>
                   </td>
                 </tr>
               `).join("")}
@@ -1163,7 +1194,7 @@
         const list = kw ? state.data.rules.filter(r => `${r.keyword} ${r.display_name} ${r.category} ${r.tx_type}`.toLowerCase().includes(kw)) : state.data.rules;
         body = `
           <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
-            <input value="${esc(state.ruleSearch)}" oninput="state.ruleSearch=this.value;render()" placeholder="키워드·별칭·카테고리 검색" class="inp w-72" />
+            <input id="ruleSearchInp" value="${esc(state.ruleSearch)}" oninput="onSearchInput('ruleSearch',this)" placeholder="키워드·별칭·카테고리 검색" class="inp w-72" />
             <button onclick="openRuleModal()" class="btn btn-primary">+ 규칙 추가</button>
           </div>
           <table class="w-full">
@@ -1177,8 +1208,8 @@
                   <td>${esc(catIcon(r.category))} ${esc(r.category)}</td>
                   <td>${r.budget_override ? esc(dBudget(r.budget_override)) : "-"}</td>
                   <td class="text-right whitespace-nowrap">
-                    <button onclick="openRuleModal('${esc(r.id)}')" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button>
-                    <button onclick="deleteRule('${esc(r.id)}','${esc(r.keyword)}')" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>
+                    <button data-id="${esc(r.id)}" onclick="openRuleModal(this.dataset.id)" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button>
+                    <button data-id="${esc(r.id)}" data-name="${esc(r.keyword)}" onclick="deleteRule(this.dataset.id,this.dataset.name)" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>
                   </td>
                 </tr>
               `).join("")}
@@ -1196,7 +1227,7 @@
             ${state.data.excluded.map(e => `
               <div class="py-2.5 flex items-center justify-between">
                 <div><strong>${esc(e.keyword)}</strong> <span class="text-[12px] text-[#8B95A1] ml-2">${esc(e.note || "")}</span></div>
-                <button onclick="deleteExcluded('${esc(e.keyword)}')" class="btn btn-danger py-1 px-2.5 text-[12px]">삭제</button>
+                <button data-kw="${esc(e.keyword)}" onclick="deleteExcluded(this.dataset.kw)" class="btn btn-danger py-1 px-2.5 text-[12px]">삭제</button>
               </div>
             `).join("") || `<div class="text-[13px] text-[#8B95A1] py-6">등록된 제외 규칙이 없습니다.</div>`}
           </div>
@@ -1242,7 +1273,22 @@
         </div>
       `;
     }
-    function closeModal() { document.getElementById("modalRoot").innerHTML = ""; }
+    function onSearchInput(field, el) {
+      const pos = el.selectionStart || 0;
+      const id = el.id;
+      state[field] = el.value;
+      render();
+      const next = document.getElementById(id);
+      if (next) {
+        next.focus();
+        try { next.setSelectionRange(pos, pos); } catch {}
+      }
+    }
+    function closeModal() {
+      if (window._svPasteHandler) { document.removeEventListener("paste", window._svPasteHandler); window._svPasteHandler = null; }
+      if (window._ssPasteHandler) { document.removeEventListener("paste", window._ssPasteHandler); window._ssPasteHandler = null; }
+      document.getElementById("modalRoot").innerHTML = "";
+    }
 
     // ---------- Navigation & Actions ----------
     async function handleLogin(e) {
@@ -1281,7 +1327,7 @@
           <h3 class="text-lg font-bold">${f ? "고정지출 수정" : "고정지출 추가"}</h3>
           <button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button>
         </div>
-        <form onsubmit="submitFixed(event,'${esc(f?.id || "")}')" class="space-y-3">
+        <form data-id="${esc(f?.id || "")}" onsubmit="submitFixed(event,this.dataset.id)" class="space-y-3">
           <div><label class="text-[12px] font-semibold text-[#6B7684]">항목명</label><input id="fxName" class="inp mt-1" value="${esc(f?.name || "")}" placeholder="예: 아파트 관리비, KT 통신비" required /></div>
           <div class="grid grid-cols-2 gap-3">
             <div><label class="text-[12px] font-semibold text-[#6B7684]">예산구분</label>
@@ -1308,6 +1354,7 @@
       const amt = parseWon(document.getElementById("fxAmt").value);
       const day = Math.max(0, Math.min(31, Number(document.getElementById("fxDay").value) || 0));
       if (amt === null || amt < 0) return toast("금액을 숫자로 입력해 주세요.", true);
+      const existing = id ? state.data.fixed.find(x => x.id === id) : null;
       const payload = {
         id: id || uid("FX"),
         name: document.getElementById("fxName").value.trim(),
@@ -1315,7 +1362,7 @@
         pay_day: day,
         amount: amt,
         payment_method: document.getElementById("fxMethod").value.trim(),
-        status: "미납",
+        status: existing?.status || "미납",
         match_keywords: document.getElementById("fxKw").value.trim()
       };
       try {
@@ -1343,7 +1390,7 @@
           <h3 class="text-lg font-bold">${locked ? "거래 내역 (조회 전용)" : t ? "거래 내역 수정" : "새 거래 입력"}</h3>
           <button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button>
         </div>
-        <form onsubmit="submitTx(event,'${esc(t?.id || "")}','${esc(t?.merchant || "")}')" class="space-y-3">
+        <form data-id="${esc(t?.id || "")}" data-orig="${esc(t?.merchant || "")}" onsubmit="submitTx(event,this.dataset.id,this.dataset.orig)" class="space-y-3">
           <div class="grid grid-cols-2 gap-3">
             <div><label class="text-[12px] font-semibold text-[#6B7684]">거래구분</label>
               <select id="txType" onchange="syncTxForm()" class="inp mt-1" ${locked ? "disabled" : ""}>
@@ -1404,44 +1451,139 @@
       document.getElementById("txSavWrap").style.display = t === "저축" ? "" : "none";
       document.getElementById("txCatWrap").style.display = (t === "지출" || t === "수입") ? "" : "none";
     }
+    function matchesKeywordBoundary(rawHay, compactHay, kwRawLower) {
+      const kw = String(kwRawLower || "").replace(/\s+/g, "");
+      if (kw.length < 2) return false;
+      if (kw.length <= 3 && /^[a-z]+$/.test(kw)) {
+        const re = new RegExp(`(?<![a-z])${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`, "i");
+        return re.test(rawHay);
+      }
+      return compactHay.includes(kw);
+    }
+    function findMatchingFixedIdWeb(rawHay, absAmt, alreadyDoneIds) {
+      const compactHay = String(rawHay || "").toLowerCase().replace(/\s+/g, "");
+      if (!compactHay) return "";
+      let bestId = "", bestScore = -1;
+      for (const f of state.data.fixed) {
+        if (alreadyDoneIds.has(f.id)) continue;
+        const toks = String(f.match_keywords || "").split(",").map(s => s.trim()).filter(Boolean);
+        if (toks.length > 0) {
+          for (const tok of toks) {
+            const at = tok.indexOf("@");
+            if (at >= 0) {
+              const kwPart = tok.slice(0, at).toLowerCase().replace(/\s+/g, "");
+              const amtSpec = tok.slice(at + 1).replace(/[,원\s]/g, "");
+              if (!matchesKeywordBoundary(rawHay, compactHay, kwPart)) continue;
+              if (amtSpec.includes("~")) {
+                const [tgt, tol] = amtSpec.split("~").map(Number);
+                if (Number.isFinite(tgt) && Math.abs(absAmt - tgt) <= (Number.isFinite(tol) ? tol : 0)) {
+                  const sc = kwPart.length * 10 + 50;
+                  if (sc > bestScore) { bestScore = sc; bestId = f.id; }
+                }
+              } else {
+                const tgt = Number(amtSpec);
+                if (Number.isFinite(tgt) && absAmt === tgt) {
+                  const sc = kwPart.length * 10 + 100;
+                  if (sc > bestScore) { bestScore = sc; bestId = f.id; }
+                }
+              }
+            } else {
+              const kwPart = tok.toLowerCase().replace(/\s+/g, "");
+              if (matchesKeywordBoundary(rawHay, compactHay, kwPart)) {
+                const sc = kwPart.length * 10;
+                if (sc > bestScore) { bestScore = sc; bestId = f.id; }
+              }
+            }
+          }
+        } else {
+          const clean = String(f.name || "").replace(/^\[(수입|이체|지출|저축)\]\s*/, "").toLowerCase().replace(/\s+/g, "");
+          if (matchesKeywordBoundary(rawHay, compactHay, clean)) {
+            const sc = clean.length * 10;
+            if (sc > bestScore) { bestScore = sc; bestId = f.id; }
+          }
+        }
+      }
+      return bestId;
+    }
     async function submitTx(e, id, origMerch) {
       e.preventDefault();
       const txType = document.getElementById("txType").value;
       const amt = parseWon(document.getElementById("txAmt").value);
       if (!amt) return toast("금액을 숫자로 입력해 주세요.", true);
       const dateStr = document.getElementById("txDate").value;
+      const month = dateStr.slice(0, 7);
       const budgetType = txType === "지출" ? document.getElementById("txBudget").value : "공동";
       const category = txType === "저축" ? "저축·투자" : txType === "이체" ? "이체" : document.getElementById("txCat").value;
-      const linkedFixed = txType === "지출" ? (document.getElementById("txFixed").value || null) : null;
+      const merch = document.getElementById("txMerch").value.trim();
+      const method = document.getElementById("txMethod").value.trim();
+      const memo = document.getElementById("txMemo").value.trim();
+      let linkedFixed = txType === "지출" ? (document.getElementById("txFixed").value || null) : null;
       const linkedSav = txType === "저축" ? (document.getElementById("txSav").value || null) : null;
+      if (!id && txType === "지출" && !linkedFixed) {
+        const doneIds = new Set(state.data.fixedLogs.filter(l => l.month === month).map(l => l.fixed_id));
+        const autoFid = findMatchingFixedIdWeb(`${merch} ${memo} ${method}`, Math.abs(amt), doneIds);
+        if (autoFid) linkedFixed = autoFid;
+      }
       const payload = {
         occurred_at: `${dateStr}T12:00:00+09:00`,
-        month: dateStr.slice(0, 7),
+        month,
         member_role: state.session.role,
         budget_type: budgetType,
         tx_type: txType,
-        payment_method: document.getElementById("txMethod").value.trim(),
-        merchant: document.getElementById("txMerch").value.trim(),
+        payment_method: method,
+        merchant: merch,
         amount: amt,
         category,
-        memo: document.getElementById("txMemo").value.trim(),
+        memo,
         confirm_status: "완료",
         linked_fixed_id: linkedFixed,
         linked_savings_id: linkedSav
       };
       try {
         if (id) {
+          const oldTx = state.data.allTx.find(x => x.id === id);
           await rest(`transactions?id=eq.${encodeURIComponent(id)}`, "PATCH", payload);
+          // Sync fixed_expense_logs
+          if (oldTx && (oldTx.linked_fixed_id !== linkedFixed || oldTx.month !== month || (txType !== "지출" && oldTx.linked_fixed_id))) {
+            if (oldTx.linked_fixed_id) {
+              await rest(`fixed_expense_logs?tx_id=eq.${encodeURIComponent(id)}`, "DELETE").catch(() => {});
+            }
+            if (txType === "지출" && linkedFixed) {
+              await rest("fixed_expense_logs?on_conflict=fixed_id,month", "POST", {
+                fixed_id: linkedFixed, month, tx_id: id, source: "수동연결", paid_at: new Date().toISOString()
+              }, "resolution=merge-duplicates,return=minimal").catch(() => {});
+            }
+          }
+          // Sync savings_accounts.current_value
+          const oldSav = oldTx?.tx_type === "저축" ? (oldTx.linked_savings_id || null) : null;
+          const oldAmt = Number(oldTx?.amount || 0);
+          if (oldSav === linkedSav && oldSav && oldAmt !== amt) {
+            const sa = state.data.savings.find(x => x.id === oldSav);
+            if (sa) await rest(`savings_accounts?id=eq.${encodeURIComponent(oldSav)}`, "PATCH", { current_value: Math.max(0, Number(sa.current_value) + (amt - oldAmt)) }).catch(() => {});
+          } else if (oldSav !== linkedSav) {
+            if (oldSav) {
+              const saOld = state.data.savings.find(x => x.id === oldSav);
+              if (saOld) await rest(`savings_accounts?id=eq.${encodeURIComponent(oldSav)}`, "PATCH", { current_value: Math.max(0, Number(saOld.current_value) - oldAmt) }).catch(() => {});
+            }
+            if (linkedSav) {
+              const saNew = state.data.savings.find(x => x.id === linkedSav);
+              if (saNew) await rest(`savings_accounts?id=eq.${encodeURIComponent(linkedSav)}`, "PATCH", { current_value: Math.max(0, Number(saNew.current_value) + amt) }).catch(() => {});
+            }
+          }
           const learn = document.getElementById("txLearn")?.checked;
           if (learn && origMerch) {
-            await rest("category_rules", "POST", {
-              id: uid("RL"), keyword: origMerch, tx_type: txType, category, budget_override: "", display_name: payload.merchant
-            });
+            const kwNorm = origMerch.toLowerCase().replace(/\s+/g, "");
+            const existingRule = state.data.rules.find(r => String(r.keyword || "").toLowerCase().replace(/\s+/g, "") === kwNorm);
+            if (existingRule) {
+              await rest(`category_rules?id=eq.${encodeURIComponent(existingRule.id)}`, "PATCH", { tx_type: txType, category, display_name: merch });
+            } else {
+              await rest("category_rules", "POST", { id: uid("RL"), keyword: origMerch, tx_type: txType, category, budget_override: "", display_name: merch });
+            }
           }
           if (linkedFixed) {
             const fx = state.data.fixed.find(x => x.id === linkedFixed);
-            if (fx && !(fx.match_keywords || "").trim() && payload.merchant.length >= 2) {
-              const rule = `${payload.merchant}@${Math.abs(amt)}`;
+            if (fx && !(fx.match_keywords || "").trim() && merch.length >= 2) {
+              const rule = `${merch}@${Math.abs(amt)}`;
               await rest(`fixed_expenses?id=eq.${encodeURIComponent(linkedFixed)}`, "PATCH", { match_keywords: rule }).catch(() => {});
               toast(`수정 + 다음 달 자동매칭(${rule}) 등록!`);
             } else {
@@ -1453,6 +1595,11 @@
         } else {
           payload.id = uid("TX");
           await rest("transactions", "POST", payload);
+          if (linkedFixed) {
+            await rest("fixed_expense_logs?on_conflict=fixed_id,month", "POST", {
+              fixed_id: linkedFixed, month, tx_id: payload.id, source: "자동매칭", paid_at: new Date().toISOString()
+            }, "resolution=merge-duplicates,return=minimal").catch(() => {});
+          }
           if (linkedSav) {
             const sa = state.data.savings.find(x => x.id === linkedSav);
             if (sa) await rest(`savings_accounts?id=eq.${encodeURIComponent(linkedSav)}`, "PATCH", { current_value: Math.max(0, Number(sa.current_value) + amt) }).catch(() => {});
@@ -1465,6 +1612,12 @@
     async function deleteTx(id, merch, amt) {
       if (!confirm(`'${merch}' (${won(amt)}) 거래를 삭제할까요?`)) return;
       try {
+        const oldTx = state.data.allTx.find(x => x.id === id);
+        if (oldTx?.tx_type === "저축" && oldTx.linked_savings_id) {
+          const sa = state.data.savings.find(x => x.id === oldTx.linked_savings_id);
+          if (sa) await rest(`savings_accounts?id=eq.${encodeURIComponent(oldTx.linked_savings_id)}`, "PATCH", { current_value: Math.max(0, Number(sa.current_value) - Number(oldTx.amount || 0)) }).catch(() => {});
+        }
+        await rest(`fixed_expense_logs?tx_id=eq.${encodeURIComponent(id)}`, "DELETE").catch(() => {});
         await rest(`transactions?id=eq.${encodeURIComponent(id)}`, "DELETE");
         toast("삭제되었습니다"); await refreshAll();
       } catch (err) { toast(err.message, true); }
@@ -1491,7 +1644,7 @@
           </div>
           <div id="svSsStatus" class="mb-3"></div>
         ` : ""}
-        <form onsubmit="submitSavings(event,'${esc(s?.id || "")}')" class="space-y-3">
+        <form data-id="${esc(s?.id || "")}" onsubmit="submitSavings(event,this.dataset.id)" class="space-y-3">
           <div>
             <label class="text-[12px] font-semibold text-[#6B7684]">계좌 성격</label>
             <div class="grid grid-cols-3 gap-1.5 mt-1 bg-[#F3F5F7] p-1 rounded-xl">
@@ -1564,7 +1717,7 @@
 
           <input id="svAfterMode" type="hidden" value="close" />
           <div class="flex flex-wrap justify-between gap-2 pt-2">
-            ${s && !locked ? `<button type="button" onclick="deleteSavings('${esc(s.id)}','${esc(s.name)}')" class="btn btn-danger">삭제</button>` : `<span></span>`}
+            ${s && !locked ? `<button type="button" data-id="${esc(s.id)}" data-name="${esc(s.name)}" onclick="deleteSavings(this.dataset.id,this.dataset.name)" class="btn btn-danger">삭제</button>` : `<span></span>`}
             <div class="flex flex-wrap gap-2">
               <button type="button" onclick="closeModal()" class="btn btn-gray">닫기</button>
               ${locked ? "" : !s ? `
@@ -1577,9 +1730,10 @@
       `);
       setSvModalCat(initCat, s?.account_type || null);
       if (!s && !locked) {
+        if (window._svPasteHandler) document.removeEventListener("paste", window._svPasteHandler);
         setTimeout(() => {
           window._svPasteHandler = ev => {
-            if (!document.getElementById("svSsDrop")) { document.removeEventListener("paste", window._svPasteHandler); return; }
+            if (!document.getElementById("svSsDrop")) { document.removeEventListener("paste", window._svPasteHandler); window._svPasteHandler = null; return; }
             const item = [...(ev.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
             if (item) handleSvSsFile(item.getAsFile());
           };
@@ -1627,13 +1781,15 @@
         box.innerHTML = `
           <div class="bg-[#E6F8F2] text-[#065F46] rounded-xl p-3 space-y-2 text-[12px]">
             <div class="font-bold">자동 입력 완료! (${esc(accTypeLabel(detectedType))}${j.brokerage ? " · "+esc(j.brokerage) : ""} · 종목 ${cnt}건)</div>
-            ${cnt > 0 ? `<div class="space-y-1 max-h-32 overflow-y-auto">${window._svDraftHoldings.map((h, i) => `
-              <label class="flex items-center gap-2 bg-white/80 rounded-lg px-2 py-1">
+            ${cnt > 0 ? `<div class="space-y-1 max-h-32 overflow-y-auto">${window._svDraftHoldings.map((h, i) => {
+              const badKr = h.market === "KR" && !isValidKrTicker(h.ticker);
+              return `
+              <label class="flex items-center gap-2 ${badKr ? "bg-[#FFEBEE]" : "bg-white/80"} rounded-lg px-2 py-1">
                 <input type="checkbox" checked onchange="window._svDraftHoldings[${i}].checked=this.checked" class="accent-[#00B87C]" />
                 <span class="font-semibold">${esc(h.name)}</span>
-                <span class="text-[#6B7684] ml-auto tnum">${esc(h.ticker || h.market)} · ${h.quantity}주 @ ${h.avg_price}</span>
-              </label>
-            `).join("")}</div>` : ""}
+                <span class="${badKr ? "text-[#F04452] font-semibold" : "text-[#6B7684]"} ml-auto tnum">${badKr ? "⚠ 코드미확인" : esc(h.ticker || h.market)} · ${h.quantity}주 @ ${h.avg_price}</span>
+              </label>`;
+            }).join("")}</div>` : ""}
           </div>
         `;
       } catch (e) {
@@ -1678,6 +1834,16 @@
       const tax = TAX_ADV_TYPES.includes(at);
       const newId = id || uid("SV");
       const mat = document.getElementById("svMat").value.trim();
+      const rawRateStr = document.getElementById("svRate")?.value ?? "";
+      const parsedRate = rawRateStr.trim() === "" ? defR : Number(rawRateStr);
+      const rawOpenYrStr = document.getElementById("svOpenYear")?.value?.trim() || "";
+      const openYrVal = at === "중개형ISA" && rawOpenYrStr !== "" ? Number(rawOpenYrStr) : null;
+      if (openYrVal !== null && (!Number.isInteger(openYrVal) || openYrVal < 2016 || openYrVal > 2035)) {
+        return toast("ISA 개설 연도는 2016~2035 사이 숫자로 입력해 주세요.", true);
+      }
+      const nextTaxRate = !inv
+        ? (document.getElementById("svTaxFree")?.checked ? 0 : (existing && Number(existing.tax_rate) > 0 ? Number(existing.tax_rate) : 15.4))
+        : (existing ? Number(existing.tax_rate) : defT);
       const payload = {
         id: newId,
         account_type: at,
@@ -1685,12 +1851,12 @@
         name: document.getElementById("svName").value.trim(),
         current_value: hasHoldings ? Number(existing.current_value) : (parseWon(document.getElementById("svCur").value) || 0),
         monthly_deposit: parseWon(document.getElementById("svMon").value) || 0,
-        expected_return: !inv ? (Number(document.getElementById("svRate")?.value) || defR) : (existing ? Number(existing.expected_return) : defR),
-        tax_rate: !inv ? (document.getElementById("svTaxFree")?.checked ? 0 : 15.4) : (existing ? Number(existing.tax_rate) : defT),
+        expected_return: !inv ? (Number.isFinite(parsedRate) && parsedRate >= 0 ? parsedRate : defR) : (existing ? Number(existing.expected_return) : defR),
+        tax_rate: nextTaxRate,
         maturity_date: (at === "중개형ISA" || !inv) ? (mat || null) : null,
         prior_year_deposit: tax ? (parseWon(document.getElementById("svPrior").value) || 0) : 0,
         prior_deposit_year: new Date().getFullYear(),
-        open_year: at === "중개형ISA" ? (Number(document.getElementById("svOpenYear")?.value) || null) : null,
+        open_year: openYrVal,
         prior_total_deposit: at === "중개형ISA" ? (parseWon(document.getElementById("svPriorTotal")?.value) || 0) : 0,
         cash_balance: inv ? (parseWon(document.getElementById("svCash").value) || 0) : 0,
         cash_balance_usd: inv ? (Number(document.getElementById("svCashUsd").value) || 0) : 0,
@@ -1699,15 +1865,19 @@
       };
       const afterMode = document.getElementById("svAfterMode")?.value || "close";
       const draftH = (!id && Array.isArray(window._svDraftHoldings)) ? window._svDraftHoldings.filter(h => h.checked) : [];
+      const badKr = draftH.find(r => r.market === "KR" && !isValidKrTicker(r.ticker));
+      if (badKr) {
+        return toast(`'${badKr.name}'의 6자리 KRX 코드가 미확인입니다. 체크를 해제하고 계좌 저장 후 종목 검색으로 추가해 주세요.`, true);
+      }
       try {
         if (id) await rest(`savings_accounts?id=eq.${encodeURIComponent(id)}`, "PATCH", payload);
         else await rest("savings_accounts", "POST", payload);
         if (!id && draftH.length > 0) {
           for (const r of draftH) {
-            const tk = String(r.ticker || r.name).trim().toUpperCase().slice(0, 12);
+            const tk = normTicker(r.ticker || r.name).slice(0, 12);
             await rest("portfolio_holdings", "POST", {
               id: uid("HD"), account_id: newId, ticker: tk, market: r.market,
-              name: r.name || tk, currency: r.market === "US" ? "USD" : "KRW",
+              name: r.name || tk, currency: r.market === "US" ? "USD" : (r.currency === "USD" ? "USD" : "KRW"),
               quantity: Number(r.quantity) || 0, avg_price: Number(r.avg_price) || 0,
               last_price: Number(r.current_price) || 0, updated_at: new Date().toISOString()
             });
@@ -1752,11 +1922,13 @@
         const uniq = [...new Map(state.data.holdings.map(h => [`${h.market}:${h.ticker}`, { ticker: h.ticker, market: h.market }])).values()];
         const [j, divJson] = await Promise.all([
           callQuotesApi(uniq, !silent, true),
-          fetch(`${SUPABASE_URL}/functions/v1/stock-quotes`, {
-            method: "POST",
-            headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${(await ensureSession()).accessToken}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "dividends", tickers: uniq, force: false })
-          }).then(r => r.ok ? r.json() : null).catch(() => null)
+          uniq.length > 0
+            ? fetch(`${SUPABASE_URL}/functions/v1/stock-quotes`, {
+                method: "POST",
+                headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${(await ensureSession()).accessToken}`, "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "dividends", tickers: uniq, force: false })
+              }).then(r => r.ok ? r.json() : null).catch(() => null)
+            : Promise.resolve(null)
         ]);
         const nowIso = new Date().toISOString();
         if (Array.isArray(divJson?.schedules)) {
@@ -1781,7 +1953,11 @@
           const q = qMap[`${h.market}:${h.ticker.toUpperCase()}`];
           const acc = state.data.savings.find(a => a.id === h.account_id);
           if (q && acc && acc.owner !== other) {
-            await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", { last_price: q.price, prev_close: q.prevClose, price_updated_at: nowIso, updated_at: nowIso });
+            const syncedCur = h.market === "US" ? "USD" : (q.currency === "USD" || q.currency === "KRW" ? q.currency : h.currency);
+            await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", {
+              last_price: q.price, prev_close: q.prevClose, currency: syncedCur, price_updated_at: nowIso, updated_at: nowIso
+            });
+            h.currency = syncedCur;
             cnt++;
           }
         }
@@ -1816,9 +1992,10 @@
       const other = otherRole(state.session.role);
       const accs = state.data.savings.filter(s => s.owner !== other && isInvestType(s.account_type));
       const initAcc = h?.account_id || defaultAccId || accs[0]?.id || "";
+      window._hdCur = h?.currency || (h?.market === "US" ? "USD" : "KRW");
       showModal(`
         <div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">${h ? "보유 종목 수정" : "보유 종목 추가"}</h3><button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button></div>
-        <form onsubmit="submitHolding(event,'${esc(h?.id || "")}')" class="space-y-3">
+        <form data-id="${esc(h?.id || "")}" onsubmit="submitHolding(event,this.dataset.id)" class="space-y-3">
           <div class="grid grid-cols-2 gap-3">
             <div><label class="text-[12px] font-semibold text-[#6B7684]">계좌</label><select id="hdAcc" class="inp mt-1" required>${accs.map(a=>`<option value="${esc(a.id)}" ${initAcc===a.id?'selected':''}>${esc(a.name)}</option>`).join("")}</select></div>
             <div><label class="text-[12px] font-semibold text-[#6B7684]">시장</label><select id="hdMkt" class="inp mt-1"><option value="KR" ${(h?.market||'KR')==='KR'?'selected':''}>국내 (KRW)</option><option value="US" ${h?.market==='US'?'selected':''}>미국 (USD)</option><option value="CRYPTO" ${h?.market==='CRYPTO'?'selected':''}>가상화폐 (코인)</option></select></div>
@@ -1886,6 +2063,8 @@
         if (!q || !q.ok) return toast("종목을 찾지 못했습니다.", true);
         document.getElementById("hdName").value = q.name;
         document.getElementById("hdLast").value = q.price;
+        if (mk === "CRYPTO" && (q.currency === "USD" || q.currency === "KRW")) window._hdCur = q.currency;
+        else window._hdCur = mk === "US" ? "USD" : "KRW";
         if (!document.getElementById("hdAvg").value) document.getElementById("hdAvg").value = q.price;
         toast(`${q.name}: ${q.currency === "USD" ? "$"+q.price : won(q.price)}`);
       } catch (e) { toast(e.message, true); }
@@ -1893,13 +2072,17 @@
     async function submitHolding(e, id) {
       e.preventDefault();
       const mk = document.getElementById("hdMkt").value;
+      const tk = normTicker(document.getElementById("hdTk").value);
+      if (mk === "KR" && !isValidKrTicker(tk)) {
+        return toast("국내 종목코드는 6자리 KRX 코드여야 합니다. (예: 005930, 0091C0)", true);
+      }
       const payload = {
         id: id || uid("HD"),
         account_id: document.getElementById("hdAcc").value,
-        ticker: document.getElementById("hdTk").value.trim().toUpperCase().replace(/\.(KS|KQ)$/i, "").replace(/^(KRW|USDT)-/i, ""),
+        ticker: tk,
         market: mk,
         name: document.getElementById("hdName").value.trim(),
-        currency: mk === "US" ? "USD" : (document.getElementById("hdCur")?.value || "KRW"),
+        currency: mk === "US" ? "USD" : (window._hdCur === "USD" ? "USD" : "KRW"),
         quantity: Number(document.getElementById("hdQty").value) || 0,
         avg_price: Number(document.getElementById("hdAvg").value) || 0,
         target_weight: Number(document.getElementById("hdW").value) || 0,
@@ -1939,9 +2122,10 @@
         </div>
         <div id="ssBody" class="mt-4"></div>
       `);
+      if (window._ssPasteHandler) document.removeEventListener("paste", window._ssPasteHandler);
       setTimeout(() => {
         window._ssPasteHandler = ev => {
-          if (!document.getElementById("ssDrop")) { document.removeEventListener("paste", window._ssPasteHandler); return; }
+          if (!document.getElementById("ssDrop")) { document.removeEventListener("paste", window._ssPasteHandler); window._ssPasteHandler = null; return; }
           const item = [...(ev.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
           if (item) handleSsFile(item.getAsFile());
         };
@@ -2020,16 +2204,18 @@
             <table class="w-full text-[12px]">
               <thead><tr><th class="w-8"></th><th>시장</th><th>코드</th><th>종목명</th><th>수량</th><th>평단</th></tr></thead>
               <tbody>
-                ${rows.map((r, i) => `
-                  <tr>
-                    <td><input type="checkbox" ${r.checked?"checked":""} onchange="window._ssRows[${i}].checked=this.checked" class="accent-[#3182F6]" /></td>
-                    <td><select onchange="window._ssRows[${i}].market=this.value;window._ssRows[${i}].currency=this.value==='US'?'USD':'KRW'" class="border rounded px-1 py-0.5"><option value="KR" ${r.market==='KR'?'selected':''}>KR</option><option value="US" ${r.market==='US'?'selected':''}>US</option><option value="CRYPTO" ${r.market==='CRYPTO'?'selected':''}>코인</option></select></td>
-                    <td><input value="${esc(r.ticker)}" oninput="window._ssRows[${i}].ticker=this.value.toUpperCase()" class="border rounded px-1.5 py-0.5 w-16" /></td>
+                ${rows.map((r, i) => {
+                  const badKr = r.market === "KR" && !isValidKrTicker(r.ticker);
+                  return `
+                  <tr class="${badKr && r.checked ? "bg-[#FFEBEE]/50" : ""}">
+                    <td><input type="checkbox" ${r.checked?"checked":""} onchange="window._ssRows[${i}].checked=this.checked;renderSsPreview()" class="accent-[#3182F6]" /></td>
+                    <td><select onchange="window._ssRows[${i}].market=this.value;window._ssRows[${i}].currency=this.value==='US'?'USD':'KRW';renderSsPreview()" class="border rounded px-1 py-0.5"><option value="KR" ${r.market==='KR'?'selected':''}>KR</option><option value="US" ${r.market==='US'?'selected':''}>US</option><option value="CRYPTO" ${r.market==='CRYPTO'?'selected':''}>코인</option></select></td>
+                    <td><input value="${esc(r.ticker)}" placeholder="${r.market==='KR'?'6자리코드':''}" oninput="window._ssRows[${i}].ticker=this.value.toUpperCase()" class="border ${badKr?'border-[#F04452]':'border-[#DCE1E6]'} rounded px-1.5 py-0.5 w-20" /></td>
                     <td><input value="${esc(r.name)}" oninput="window._ssRows[${i}].name=this.value" class="border rounded px-1.5 py-0.5 w-28" /></td>
                     <td><input type="number" step="any" value="${r.quantity}" oninput="window._ssRows[${i}].quantity=Number(this.value)" class="border rounded px-1.5 py-0.5 w-16 text-right tnum" /></td>
                     <td><input type="number" step="any" value="${r.avg_price}" oninput="window._ssRows[${i}].avg_price=Number(this.value)" class="border rounded px-1.5 py-0.5 w-20 text-right tnum" /></td>
-                  </tr>
-                `).join("") || `<tr><td colspan="6" class="text-center py-6 text-[#8B95A1]">추출된 종목이 없습니다.</td></tr>`}
+                  </tr>`;
+                }).join("") || `<tr><td colspan="6" class="text-center py-6 text-[#8B95A1]">추출된 종목이 없습니다.</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -2046,11 +2232,15 @@
       const meta = window._ssMeta || {};
       const applyCash = document.getElementById("ssApplyCash")?.checked;
       const applyCashUsd = document.getElementById("ssApplyCashUsd")?.checked;
+      const badKr = rows.find(r => r.market === "KR" && !isValidKrTicker(r.ticker));
+      if (badKr) {
+        return toast(`'${badKr.name}'의 6자리 KRX 코드가 올바르지 않습니다. (예: 005930, 0091C0)`, true);
+      }
       try {
         let added = 0, updated = 0;
         const accH = state.data.holdings.filter(h => h.account_id === accId);
         for (const r of rows) {
-          const tk = String(r.ticker || r.name).trim().toUpperCase().slice(0, 12);
+          const tk = normTicker(r.ticker || r.name).slice(0, 12);
           const exist = accH.find(h => h.ticker.toUpperCase() === tk && h.market === r.market);
           const payload = {
             account_id: accId, ticker: tk, market: r.market, name: r.name || tk,
@@ -2239,19 +2429,25 @@
     }
     function openInvNotifModal() {
       const other = otherRole(state.session.role);
-      const accs = state.data.savings.filter(s => s.owner !== other);
+      const accs = state.data.savings.filter(s => s.owner !== other && isInvestType(s.account_type));
       showModal(`
         <div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">증권사 알림 확인 대기</h3><button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button></div>
         <div class="space-y-3">
           ${state.data.invNotifs.map(n => `
             <div class="bg-[#F3F5F7] rounded-xl p-3 space-y-2">
               <div class="flex justify-between text-[12px]"><span class="badge bg-[#FFF8E6] text-[#D97706]">${esc(n.event_type)}</span><span class="text-[#8B95A1]">${kstDateTime(n.received_at)}</span></div>
-              <div class="font-bold">${esc(n.ticker_or_name)} · ${esc(n.currency)} ${n.event_type==="분배금"?n.amount_native:`${n.quantity}주 @ ${n.unit_price}`}</div>
+              <div class="font-bold">${esc(n.ticker_or_name)} · ${esc(n.currency)}</div>
               <div class="text-[11.5px] text-[#6B7684]">${esc(n.brokerage)} ${esc(n.account_hint)}</div>
               <select id="inAcc_${esc(n.id)}" class="inp py-1.5 text-[12.5px]">${accs.map(a=>`<option value="${esc(a.id)}" ${n.matched_account_id===a.id?'selected':''}>${esc(a.name)}</option>`).join("")}</select>
+              ${n.event_type === "분배금"
+                ? `<div><label class="text-[11px] text-[#6B7684]">수령액 (${esc(n.currency)})</label><input id="inAmt_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.amount_native || 0)}" /></div>`
+                : `<div class="grid grid-cols-2 gap-2">
+                    <div><label class="text-[11px] text-[#6B7684]">수량</label><input id="inQty_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.quantity || 0)}" /></div>
+                    <div><label class="text-[11px] text-[#6B7684]">단가 (${esc(n.currency)})</label><input id="inPx_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.unit_price || 0)}" /></div>
+                  </div>`}
               <div class="flex gap-2">
-                <button onclick="ignoreInvNotif('${esc(n.id)}')" class="btn btn-gray flex-1">무시</button>
-                <button onclick="applyInvNotif('${esc(n.id)}')" class="btn btn-primary flex-1">반영</button>
+                <button data-id="${esc(n.id)}" onclick="ignoreInvNotif(this.dataset.id)" class="btn btn-gray flex-1">무시</button>
+                <button data-id="${esc(n.id)}" onclick="applyInvNotif(this.dataset.id)" class="btn btn-primary flex-1">반영</button>
               </div>
             </div>
           `).join("") || `<div class="text-center text-[#8B95A1] py-6">대기 중인 알림이 없습니다.</div>`}
@@ -2265,17 +2461,20 @@
       if (!accId) return toast("계좌를 먼저 선택해 주세요.", true);
       try {
         if (n.event_type === "분배금") {
+          const amtNative = Number(document.getElementById(`inAmt_${id}`)?.value ?? n.amount_native) || 0;
           const dStr = todayStr();
           await rest("dividend_logs", "POST", {
             id: uid("DV"), account_id: accId, holding_id: n.matched_holding_id || null,
             paid_date: dStr, month: dStr.slice(0, 7), ticker: n.ticker_or_name, name: n.ticker_or_name,
-            currency: n.currency, amount_native: Number(n.amount_native),
-            amount_krw: Math.round(Number(n.amount_native) * (n.currency === "USD" ? state.data.fxRate : 1)),
+            currency: n.currency, amount_native: amtNative,
+            amount_krw: Math.round(amtNative * (n.currency === "USD" ? state.data.fxRate : 1)),
             fx_rate: n.currency === "USD" ? state.data.fxRate : 1, memo: n.brokerage || "", source: "알림"
           });
         } else {
           const h = state.data.holdings.find(x => x.id === n.matched_holding_id);
-          const q = Number(n.quantity || 0), p = Number(n.unit_price || 0);
+          const q = Number(document.getElementById(`inQty_${id}`)?.value ?? n.quantity) || 0;
+          const p = Number(document.getElementById(`inPx_${id}`)?.value ?? n.unit_price) || 0;
+          if (q <= 0) return toast("수량은 0보다 커야 합니다.", true);
           if (h) {
             if (n.event_type === "매수") {
               const nq = Number(h.quantity) + q;
@@ -2370,7 +2569,7 @@
       const p = id ? state.data.pms.find(x => x.id === id) : null;
       showModal(`
         <div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">${p ? "결제수단 수정" : "결제수단 추가"}</h3><button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button></div>
-        <form onsubmit="submitPm(event,'${esc(p?.id || "")}')" class="space-y-3">
+        <form data-id="${esc(p?.id || "")}" onsubmit="submitPm(event,this.dataset.id)" class="space-y-3">
           <div><label class="text-[12px] font-semibold text-[#6B7684]">이름 (알림 매칭 키워드)</label><input id="pmName" class="inp mt-1" value="${esc(p?.name || "")}" required /></div>
           <div class="grid grid-cols-2 gap-3">
             <div><label class="text-[12px] font-semibold text-[#6B7684]">소유자</label><select id="pmOwner" class="inp mt-1">${[["공용","공용"],["남편","희찬"],["아내","지혜"]].map(([v,l])=>`<option value="${v}" ${(p?.owner||'공용')===v?'selected':''}>${l}</option>`).join("")}</select></div>
@@ -2403,7 +2602,7 @@
       const r = id ? state.data.rules.find(x => x.id === id) : null;
       showModal(`
         <div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">${r ? "분류규칙 수정" : "분류규칙 추가"}</h3><button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button></div>
-        <form onsubmit="submitRule(event,'${esc(r?.id || "")}')" class="space-y-3">
+        <form data-id="${esc(r?.id || "")}" onsubmit="submitRule(event,this.dataset.id)" class="space-y-3">
           <div><label class="text-[12px] font-semibold text-[#6B7684]">포함 키워드</label><input id="rlKw" class="inp mt-1" value="${esc(r?.keyword || "")}" required /></div>
           <div><label class="text-[12px] font-semibold text-[#6B7684]">표시할 이름 · 별칭 (선택)</label><input id="rlDn" class="inp mt-1" value="${esc(r?.display_name || "")}" placeholder="예: 버거킹" /></div>
           <div class="grid grid-cols-2 gap-3">
