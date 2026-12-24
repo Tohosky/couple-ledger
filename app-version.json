@@ -1,8 +1,8 @@
 {
-    "versionCode":  19,
-    "versionName":  "3.2.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.2.0/couple-ledger-release.apk",
-    "notes":  "• [가상화폐 지원] 업비트 KRW 실시간 시세 + 코인 검색 + 잔고 캡처 + 보라색 코인 배지/비중\n• [배당락 자동 배당] 알림 없이 보유 종목 배당락 일정으로 월별 세후 예상 배당 차트 + 클릭 시 종목·배당락일·금액 상세 팝업\n• [원화·달러 예수금 분리] 계좌·캡처·총자산·통화 비중 도넛 모두 반영\n• [계좌 정리] 연금·절세 / 일반 투자 / 저축 필터 분리 + 일반주식·ETF 중복 옵션 제거\n• [오터치 방지] 모든 입력·수정 팝업 바깥 터치 시 닫힘 방지",
+    "versionCode":  20,
+    "versionName":  "3.3.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.3.0/couple-ledger-release.apk",
+    "notes":  "v3.3.0: 전수 점검 오류 수정 (DB 제약·RLS·인덱스, KRX 영숫자 코드, 미체결 필터, 토큰 리프레시 뮤텍스, 웹 XSS 차단, 계좌/종목 필터·이월 한도·배당 표시 개선)",
     "force":  false,
-    "updatedAt":  "2026-12-24T01:53:44.7373744Z"
+    "updatedAt":  "2026-12-24T02:29:19.4733324Z"
 }
