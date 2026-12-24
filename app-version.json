@@ -1,8 +1,8 @@
 {
-    "versionCode":  15,
-    "versionName":  "2.8.3",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.8.3/couple-ledger-release.apk",
-    "notes":  "• 홈 \u0027공동 생활비 (목표 대비)\u0027에 고정지출(실결제+미결제 예정) 포함 → 목표 대비 여유/초과 금액 실시간 표시\n• 고정지출 자동매칭 시 주거·공과금 / 통신·구독 / 보험·세금 등 실제 카테고리 자동 배정\n• 용돈 소속 고정지출(토스프라임·팬딩 등) 자유 잔액 이중 차감 버그 수정",
+    "versionCode":  16,
+    "versionName":  "3.0.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.0.0/couple-ledger-release.apk",
+    "notes":  "• [저축·투자 개편] 계좌별 국내/미국 주식·ETF 등록 (티커·수량·평단·목표비중)\n• [실시간 시세] 네이버 금융(국장) + Yahoo Finance(미장·USD/KRW 환율) 자동 갱신\n• [절세 한도 보정] 연도 중 시작 시 \u0027올해 기납입액(앱 도입 전)\u0027 입력 지원\n• [차트·리밸런싱] 국가/통화/계좌 비중 도넛, 월별 원금·평가액 추이, 리밸런싱 가이드, 월별 배당금 차트\n• [증권사 알림] 메리츠 등 매수·매도·분배금 알림 \u0027확인 대기\u0027 후 원탭 반영",
     "force":  false,
-    "updatedAt":  "2026-12-24T00:08:54.5392736Z"
+    "updatedAt":  "2026-12-24T00:41:37.5947514Z"
 }
