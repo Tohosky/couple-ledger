@@ -692,9 +692,10 @@
 
     function effAccVal(s) {
       const hs = state.data.holdings.filter(h => h.account_id === s.id);
+      const cashTotalKrw = Number(s.cash_balance || 0) + Math.round(Number(s.cash_balance_usd || 0) * state.data.fxRate);
       if (hs.length === 0) return Number(s.current_value || 0);
       const hSum = hs.reduce((a, h) => a + holdEvalKrw(h), 0);
-      return hSum + Number(s.cash_balance || 0);
+      return hSum + cashTotalKrw;
     }
     function holdDispPrice(h) { return Number(h.last_price) > 0 ? Number(h.last_price) : Number(h.avg_price || 0); }
     function holdEvalKrw(h) { return Math.round(Number(h.quantity || 0) * holdDispPrice(h) * (h.currency === "USD" ? state.data.fxRate : 1)); }
@@ -830,14 +831,16 @@
 
       const krSum = state.data.holdings.filter(h => h.market === "KR").reduce((a, h) => a + holdEvalKrw(h), 0);
       const usSum = state.data.holdings.filter(h => h.market === "US").reduce((a, h) => a + holdEvalKrw(h), 0);
-      const cashSum = allAccs.reduce((a, s) => a + Number(s.cash_balance || 0), 0);
+      const cashKrwSum = allAccs.reduce((a, s) => a + Number(s.cash_balance || 0), 0);
+      const cashUsdKrwSum = allAccs.reduce((a, s) => a + Math.round(Number(s.cash_balance_usd || 0) * state.data.fxRate), 0);
+      const cashSum = cashKrwSum + cashUsdKrwSum;
       const savOnlySum = allAccs.filter(s => !isInvestType(s.account_type)).reduce((a, s) => a + Number(s.current_value || 0), 0);
       const allocSlices = state.pfAllocMode === "currency" ? [
-        { label: "원화 (KRW)", val: krSum + cashSum + savOnlySum, color: "#3182F6" },
-        { label: "달러 (USD)", val: usSum, color: "#00B87C" }
+        { label: "원화 (KRW)", val: krSum + cashKrwSum + savOnlySum, color: "#3182F6" },
+        { label: "달러 (USD)", val: usSum + cashUsdKrwSum, color: "#00B87C" }
       ] : state.pfAllocMode === "type" ? [
         { label: "절세 (ISA·연금)", val: allAccs.filter(s => TAX_ADV_TYPES.includes(s.account_type)).reduce((a, s) => a + effAccVal(s), 0), color: "#00B87C" },
-        { label: "일반 주식·ETF", val: allAccs.filter(s => INVEST_ONLY_TYPES.includes(s.account_type)).reduce((a, s) => a + effAccVal(s), 0), color: "#3182F6" },
+        { label: "일반 주식·ETF", val: allAccs.filter(s => INVEST_ONLY_TYPES.includes(s.account_type) || s.account_type === "일반ETF").reduce((a, s) => a + effAccVal(s), 0), color: "#3182F6" },
         { label: "저축 (예적금·파킹)", val: savOnlySum, color: "#F59E0B" }
       ] : [
         { label: "국내 주식·ETF", val: krSum, color: "#3182F6" },
@@ -976,7 +979,7 @@
                         <span class="text-[12.5px] text-[#6B7684]">${esc(dRole(s.owner))}${locked ? " 🔒" : ""}${s.brokerage ? " · "+esc(s.brokerage) : ""}${s.account_mask ? " ("+esc(s.account_mask)+")" : ""}</span>
                       </div>
                       <div class="flex flex-wrap items-center gap-3 mt-1.5 text-[12.5px] text-[#6B7684] tnum">
-                        <span>예수금 <strong>${won(s.cash_balance || 0)}</strong></span>
+                        <span>예수금 <strong>${won(s.cash_balance || 0)}</strong>${Number(s.cash_balance_usd || 0) > 0 ? ` + <strong>$${Number(s.cash_balance_usd).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}</strong>` : ""}</span>
                         ${tax ? `<span>· 올해 납입 <strong>${shortWon(annDep)}</strong> / ${shortWon(limitMax)}</span>` : ""}
                         ${s.maturity_date ? `<span>· 만기 ${esc(s.maturity_date)}</span>` : ""}
                       </div>
@@ -1448,7 +1451,10 @@
               <div><label class="text-[12px] font-semibold text-[#6B7684]">증권사 (알림 매칭)</label><input id="svBrk" class="inp mt-1" value="${esc(s?.brokerage || "")}" placeholder="예: 메리츠증권" ${locked ? "disabled" : ""} /></div>
               <div><label class="text-[12px] font-semibold text-[#6B7684]">계좌번호 일부</label><input id="svMask" class="inp mt-1" value="${esc(s?.account_mask || "")}" placeholder="예: 3027" ${locked ? "disabled" : ""} /></div>
             </div>
-            <div><label class="text-[12px] font-semibold text-[#6B7684]">예수금 · 현금 잔액 (원)</label><input id="svCash" class="inp mt-1 tnum" value="${s && Number(s.cash_balance) > 0 ? s.cash_balance : ""}" placeholder="0" ${locked ? "disabled" : ""} /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="text-[12px] font-semibold text-[#6B7684]">원화 예수금 (KRW 원)</label><input id="svCash" class="inp mt-1 tnum" value="${s && Number(s.cash_balance) > 0 ? s.cash_balance : ""}" placeholder="0" ${locked ? "disabled" : ""} /></div>
+              <div><label class="text-[12px] font-semibold text-[#6B7684]">달러 예수금 (USD $)</label><input id="svCashUsd" type="number" step="any" class="inp mt-1 tnum" value="${s && Number(s.cash_balance_usd) > 0 ? s.cash_balance_usd : ""}" placeholder="0.00" ${locked ? "disabled" : ""} /></div>
+            </div>
           </div>
 
           <div id="svPriorWrap">
@@ -1517,6 +1523,7 @@
         if (j.brokerage) document.getElementById("svBrk").value = j.brokerage;
         if (j.account_mask) document.getElementById("svMask").value = j.account_mask;
         if (j.cash_balance_krw > 0) document.getElementById("svCash").value = j.cash_balance_krw;
+        if (j.cash_balance_usd > 0) document.getElementById("svCashUsd").value = j.cash_balance_usd;
         if (j.total_value_krw > 0) document.getElementById("svCur").value = j.total_value_krw;
         window._svDraftHoldings = (j.holdings || []).map(h => ({ ...h, checked: true }));
         const cnt = window._svDraftHoldings.length;
@@ -1586,6 +1593,7 @@
         prior_year_deposit: tax ? (parseWon(document.getElementById("svPrior").value) || 0) : 0,
         prior_deposit_year: new Date().getFullYear(),
         cash_balance: inv ? (parseWon(document.getElementById("svCash").value) || 0) : 0,
+        cash_balance_usd: inv ? (Number(document.getElementById("svCashUsd").value) || 0) : 0,
         brokerage: inv ? document.getElementById("svBrk").value.trim() : "",
         account_mask: inv ? document.getElementById("svMask").value.trim() : ""
       };
@@ -1662,12 +1670,13 @@
         for (const acc of state.data.savings) {
           if (acc.owner === other) continue;
           const accH = state.data.holdings.filter(h => h.account_id === acc.id);
-          const principal = accH.reduce((a, h) => a + Math.round(Number(h.quantity) * Number(h.avg_price) * (h.currency === "USD" ? fx : 1)), 0) + Number(acc.cash_balance || 0);
+          const cashAllKrw = Number(acc.cash_balance || 0) + Math.round(Number(acc.cash_balance_usd || 0) * fx);
+          const principal = accH.reduce((a, h) => a + Math.round(Number(h.quantity) * Number(h.avg_price) * (h.currency === "USD" ? fx : 1)), 0) + cashAllKrw;
           const evalV = accH.length > 0 ? accH.reduce((a, h) => {
             const q = qMap[`${h.market}:${h.ticker.toUpperCase()}`];
             const px = q ? Number(q.price) : holdDispPrice(h);
             return a + Math.round(Number(h.quantity) * px * (h.currency === "USD" ? fx : 1));
-          }, 0) + Number(acc.cash_balance || 0) : Number(acc.current_value || 0);
+          }, 0) + cashAllKrw : Number(acc.current_value || 0);
           const divSum = state.data.dividends.filter(d => d.account_id === acc.id && d.month === curYm).reduce((a, d) => a + Number(d.amount_krw || 0), 0);
           if (evalV > 0 || accH.length > 0) {
             await rest("portfolio_snapshots?on_conflict=month,account_id", "POST", {
@@ -1865,7 +1874,7 @@
           return;
         }
         window._ssRows = (j.holdings || []).map(h => ({ ...h, checked: true }));
-        window._ssMeta = { brokerage: j.brokerage || "", account_mask: j.account_mask || "", cash_balance_krw: Number(j.cash_balance_krw || 0) };
+        window._ssMeta = { brokerage: j.brokerage || "", account_mask: j.account_mask || "", cash_balance_krw: Number(j.cash_balance_krw || 0), cash_balance_usd: Number(j.cash_balance_usd || 0) };
         renderSsPreview();
       } catch (e) {
         body.innerHTML = `<div class="bg-[#FFEBEE] text-[#F04452] rounded-xl p-3.5 text-[13px]">${esc(e.message)}</div>`;
@@ -1878,10 +1887,13 @@
       const meta = window._ssMeta || {};
       body.innerHTML = `
         <div class="space-y-3">
-          ${meta.cash_balance_krw > 0 || meta.brokerage ? `
+          ${meta.cash_balance_krw > 0 || meta.cash_balance_usd > 0 || meta.brokerage ? `
             <div class="bg-[#F3F5F7] rounded-xl p-3 text-[12.5px] flex flex-wrap gap-3 items-center justify-between">
               <span>${meta.brokerage ? `감지 증권사: <strong>${esc(meta.brokerage)}</strong>` : ""} ${meta.account_mask ? `(${esc(meta.account_mask)})` : ""}</span>
-              ${meta.cash_balance_krw > 0 ? `<label class="flex items-center gap-1.5 font-semibold"><input id="ssApplyCash" type="checkbox" checked class="accent-[#3182F6]" /> 예수금 ${won(meta.cash_balance_krw)} 반영</label>` : ""}
+              <div class="flex flex-wrap gap-3">
+                ${meta.cash_balance_krw > 0 ? `<label class="flex items-center gap-1.5 font-semibold"><input id="ssApplyCash" type="checkbox" checked class="accent-[#3182F6]" /> 원화 ${won(meta.cash_balance_krw)}</label>` : ""}
+                ${meta.cash_balance_usd > 0 ? `<label class="flex items-center gap-1.5 font-semibold"><input id="ssApplyCashUsd" type="checkbox" checked class="accent-[#00B87C]" /> 달러 $${meta.cash_balance_usd}</label>` : ""}
+              </div>
             </div>
           ` : ""}
           <div class="max-h-72 overflow-y-auto border border-[#ECEFF2] rounded-xl">
@@ -1913,6 +1925,7 @@
       const rows = (window._ssRows || []).filter(r => r.checked && (r.ticker || r.name));
       const meta = window._ssMeta || {};
       const applyCash = document.getElementById("ssApplyCash")?.checked;
+      const applyCashUsd = document.getElementById("ssApplyCashUsd")?.checked;
       try {
         let added = 0, updated = 0;
         const accH = state.data.holdings.filter(h => h.account_id === accId);
@@ -1935,6 +1948,7 @@
         }
         const accPatch = {};
         if (applyCash && meta.cash_balance_krw > 0) accPatch.cash_balance = meta.cash_balance_krw;
+        if (applyCashUsd && meta.cash_balance_usd > 0) accPatch.cash_balance_usd = meta.cash_balance_usd;
         const curAcc = state.data.savings.find(s => s.id === accId);
         if (curAcc && !curAcc.brokerage && meta.brokerage) accPatch.brokerage = meta.brokerage;
         if (curAcc && !curAcc.account_mask && meta.account_mask) accPatch.account_mask = meta.account_mask;
