@@ -2,7 +2,7 @@
     "versionCode":  20,
     "versionName":  "3.3.0",
     "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.3.0/couple-ledger-release.apk",
-    "notes":  "v3.3.0: 전수 점검 오류 수정 (DB 제약·RLS·인덱스, KRX 영숫자 코드, 미체결 필터, 토큰 리프레시 뮤텍스, 웹 XSS 차단, 계좌/종목 필터·이월 한도·배당 표시 개선)",
+    "notes":  "v3.3.0: 전수 점검 오류 수정 (DB 제약·RLS·인덱스, KRX 영숫자 코드, 미체결 필터, (H) 티커 파싱 버그 수정, 토큰 리프레시 뮤텍스, 웹 XSS 차단, 계좌/종목 필터·이월 한도·배당 표시 개선)",
     "force":  false,
-    "updatedAt":  "2026-12-24T02:29:19.4733324Z"
+    "updatedAt":  "2026-12-24T02:30:33.4587473Z"
 }
