@@ -148,6 +148,7 @@
         holdings: [], snapshots: [], dividends: [], divSchedules: [], invNotifs: [], fxRate: 1400
       },
       pfAccFilter: "ALL",
+      pfOwnerFilter: _savedUi.pfOwnerFilter || "ALL",
       pfTypeFilter: _savedUi.pfTypeFilter || "ALL",
       pfAllocMode: _savedUi.pfAllocMode || "market",
       pfRefreshing: false,
@@ -161,6 +162,7 @@
           settingsTab: state.settingsTab,
           month: state.month,
           pfTypeFilter: state.pfTypeFilter,
+          pfOwnerFilter: state.pfOwnerFilter,
           pfAllocMode: state.pfAllocMode
         }));
       } catch {}
@@ -827,12 +829,21 @@
       state.data.allTx.filter(t => t.tx_type === "저축" && t.month.startsWith(yearPrefix) && t.linked_savings_id)
         .forEach(t => { yrByAcc[t.linked_savings_id] = (yrByAcc[t.linked_savings_id] || 0) + Number(t.amount); });
 
-      const isaH = state.data.savings.filter(s => s.account_type === "중개형ISA" && s.owner === "남편").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
-      const isaW = state.data.savings.filter(s => s.account_type === "중개형ISA" && s.owner === "아내").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
+      const isaLimitInfo = ownerKey => {
+        const list = state.data.savings.filter(s => s.account_type === "중개형ISA" && s.owner === ownerKey);
+        const cap = list.length > 0 ? Math.max(...list.map(s => Number(s.open_year) > 2000 ? Math.min(100000000, 20000000 * Math.max(1, selYear - Number(s.open_year) + 1)) : 20000000)) : 20000000;
+        const used = list.reduce((a, s) => a + Number(s.prior_total_deposit || 0) + effAnnualDep(s, yrByAcc, selYear), 0);
+        const hasCarry = list.some(s => Number(s.open_year) > 2000 && Number(s.open_year) < selYear);
+        return { used, cap, hasCarry };
+      };
+      const isaHInfo = isaLimitInfo("남편");
+      const isaWInfo = isaLimitInfo("아내");
       const penH = state.data.savings.filter(s => (s.account_type === "연금저축" || s.account_type === "IRP") && s.owner === "남편").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
       const penW = state.data.savings.filter(s => (s.account_type === "연금저축" || s.account_type === "IRP") && s.owner === "아내").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
 
-      const allAccs = state.data.savings;
+      const allAccs = state.data.savings.filter(s => state.pfOwnerFilter === "ALL" || s.owner === state.pfOwnerFilter);
+      const ownerAccIds = new Set(allAccs.map(s => s.id));
+      const ownerHoldings = state.data.holdings.filter(h => ownerAccIds.has(h.account_id));
       const visibleAccs = allAccs.filter(s => {
         if (state.pfTypeFilter === "ALL") return true;
         if (state.pfTypeFilter === "TAX") return TAX_ADV_TYPES.includes(s.account_type);
@@ -840,11 +851,11 @@
         return SAVINGS_ONLY_TYPES.includes(s.account_type);
       });
       const totalEval = allAccs.reduce((a, s) => a + effAccVal(s), 0);
-      const totalHoldEval = state.data.holdings.reduce((a, h) => a + holdEvalKrw(h), 0);
-      const totalHoldInv = state.data.holdings.reduce((a, h) => a + holdInvKrw(h), 0);
+      const totalHoldEval = ownerHoldings.reduce((a, h) => a + holdEvalKrw(h), 0);
+      const totalHoldInv = ownerHoldings.reduce((a, h) => a + holdInvKrw(h), 0);
       const totalPl = totalHoldEval - totalHoldInv;
       const totalPlPct = totalHoldInv > 0 ? (totalPl * 100 / totalHoldInv).toFixed(2) : "0.00";
-      const totalDivYr = state.data.dividends.filter(d => d.month.startsWith(yearPrefix)).reduce((a, d) => a + Number(d.amount_krw || 0), 0);
+      const totalDivYr = state.data.dividends.filter(d => ownerAccIds.has(d.account_id) && d.month.startsWith(yearPrefix)).reduce((a, d) => a + Number(d.amount_krw || 0), 0);
 
       const krSum = state.data.holdings.filter(h => h.market === "KR").reduce((a, h) => a + holdEvalKrw(h), 0);
       const usSum = state.data.holdings.filter(h => h.market === "US").reduce((a, h) => a + holdEvalKrw(h), 0);
@@ -961,8 +972,8 @@
           <!-- Tax Limits Strip -->
           <div class="card p-4 grid grid-cols-2 lg:grid-cols-4 gap-4">
             ${[
-              ["희찬 ISA", isaH, 20000000],
-              ["지혜 ISA", isaW, 20000000],
+              [`희찬 ISA${isaHInfo.hasCarry?" (이월)":""}`, isaHInfo.used, isaHInfo.cap],
+              [`지혜 ISA${isaWInfo.hasCarry?" (이월)":""}`, isaWInfo.used, isaWInfo.cap],
               ["희찬 연금·IRP", penH, 9000000],
               ["지혜 연금·IRP", penW, 9000000]
             ].map(([lbl, cur, max]) => `
@@ -973,10 +984,15 @@
             `).join("")}
           </div>
 
-          <!-- Account Filter -->
-          <div class="flex items-center justify-between">
-            <div class="flex flex-wrap gap-1.5">
-              ${[["ALL","전체 계좌"],["TAX","연금·절세"],["INVEST","일반 투자"],["SAVINGS","저축 계좌"]].map(([k,l]) => `<button onclick="state.pfTypeFilter='${k}';saveUiState();render()" class="btn ${state.pfTypeFilter===k?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'} py-1.5 px-3 text-[12.5px]">${l}</button>`).join("")}
+          <!-- Owner + Account Filter -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="flex bg-[#EEF1F5] rounded-xl p-1 gap-0.5">
+                ${[["ALL","부부 전체"],["남편","희찬"],["아내","지혜"],["공용","공용"]].map(([k,l]) => `<button onclick="state.pfOwnerFilter='${k}';saveUiState();render()" class="px-3 py-1 rounded-lg text-[12.5px] font-semibold ${state.pfOwnerFilter===k?'bg-white text-[#191F28] shadow-sm':'text-[#6B7684]'}">${l}</button>`).join("")}
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${[["ALL","전체 계좌"],["TAX","연금·절세"],["INVEST","일반 투자"],["SAVINGS","저축 계좌"]].map(([k,l]) => `<button onclick="state.pfTypeFilter='${k}';saveUiState();render()" class="btn ${state.pfTypeFilter===k?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'} py-1.5 px-3 text-[12.5px]">${l}</button>`).join("")}
+              </div>
             </div>
             <span class="text-[12.5px] text-[#8B95A1]">${visibleAccs.length}개 계좌</span>
           </div>
@@ -1511,9 +1527,21 @@
             </div>
           </div>
 
-          <div id="svPriorWrap">
-            <label class="text-[12px] font-semibold text-[#6B7684]">${new Date().getFullYear()}년 기납입액 (앱 도입 전, 선택)</label>
-            <input id="svPrior" class="inp mt-1 tnum" value="${s && Number(s.prior_year_deposit) > 0 ? s.prior_year_deposit : ""}" placeholder="올해 이미 납입한 금액" ${locked ? "disabled" : ""} />
+          <div id="svPriorWrap" class="space-y-3">
+            <div>
+              <label class="text-[12px] font-semibold text-[#6B7684]">${new Date().getFullYear()}년 기납입액 (앱 도입 전, 선택)</label>
+              <input id="svPrior" class="inp mt-1 tnum" value="${s && Number(s.prior_year_deposit) > 0 ? s.prior_year_deposit : ""}" placeholder="올해 이미 납입한 금액" ${locked ? "disabled" : ""} />
+            </div>
+            <div id="svIsaCarryWrap" class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="text-[12px] font-semibold text-[#6B7684]">ISA 개설 연도 (이월 한도용)</label>
+                <input id="svOpenYear" type="number" min="2016" max="2035" class="inp mt-1 tnum" value="${s && Number(s.open_year) > 0 ? s.open_year : ""}" placeholder="예: 2024" ${locked ? "disabled" : ""} />
+              </div>
+              <div>
+                <label class="text-[12px] font-semibold text-[#6B7684]">전년도까지 누적 납입액</label>
+                <input id="svPriorTotal" class="inp mt-1 tnum" value="${s && Number(s.prior_total_deposit) > 0 ? s.prior_total_deposit : ""}" placeholder="올해 전 총 납입액" ${locked ? "disabled" : ""} />
+              </div>
+            </div>
           </div>
 
           <div id="svSavingsOptWrap" class="grid grid-cols-2 gap-3 items-end">
@@ -1628,6 +1656,8 @@
       const at = document.getElementById("svType")?.value || "";
       document.getElementById("svInvestWrap").style.display = inv ? "" : "none";
       document.getElementById("svPriorWrap").style.display = tax ? "" : "none";
+      const isaCarry = document.getElementById("svIsaCarryWrap");
+      if (isaCarry) isaCarry.style.display = at === "중개형ISA" ? "" : "none";
       document.getElementById("svSavingsOptWrap").style.display = inv ? "none" : "";
       document.getElementById("svMatWrap").style.display = (cat === "savings" || at === "중개형ISA") ? "" : "none";
       const chainBtn = document.getElementById("svChainBtn");
@@ -1655,6 +1685,8 @@
         maturity_date: (at === "중개형ISA" || !inv) ? (mat || null) : null,
         prior_year_deposit: tax ? (parseWon(document.getElementById("svPrior").value) || 0) : 0,
         prior_deposit_year: new Date().getFullYear(),
+        open_year: at === "중개형ISA" ? (Number(document.getElementById("svOpenYear")?.value) || null) : null,
+        prior_total_deposit: at === "중개형ISA" ? (parseWon(document.getElementById("svPriorTotal")?.value) || 0) : 0,
         cash_balance: inv ? (parseWon(document.getElementById("svCash").value) || 0) : 0,
         cash_balance_usd: inv ? (Number(document.getElementById("svCashUsd").value) || 0) : 0,
         brokerage: inv ? document.getElementById("svBrk").value.trim() : "",
