@@ -133,8 +133,11 @@
       hideTransfers: false,
       data: {
         allTx: [], budgets: [], fixed: [], fixedLogs: [], savings: [],
-        pms: [], rules: [], customCats: [], excluded: [], logs: []
-      }
+        pms: [], rules: [], customCats: [], excluded: [], logs: [],
+        holdings: [], snapshots: [], dividends: [], invNotifs: [], fxRate: 1400
+      },
+      pfAccFilter: "ALL",
+      pfRefreshing: false
     };
 
     function loadSession() {
@@ -224,7 +227,7 @@
       render();
       try {
         const m = encodeURIComponent(state.month);
-        const [allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs] = await Promise.all([
+        const [allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs, holdings, snapshots, dividends, invNotifs, fxRows] = await Promise.all([
           rest("transactions?select=*&order=occurred_at.desc&limit=1000"),
           rest("monthly_budgets?select=*&order=id.asc"),
           rest("fixed_expenses?select=*&order=pay_day.asc"),
@@ -234,9 +237,15 @@
           rest("category_rules?select=*&order=id.asc"),
           rest("custom_categories?select=*&order=created_at.asc"),
           rest("excluded_keywords?select=keyword,note&order=created_at.desc"),
-          rest("raw_notification_logs?select=*&order=received_at.desc&limit=60")
+          rest("raw_notification_logs?select=*&order=received_at.desc&limit=60"),
+          rest("portfolio_holdings?select=*&order=id.asc").catch(() => []),
+          rest("portfolio_snapshots?select=*&order=month.asc").catch(() => []),
+          rest("dividend_logs?select=*&order=paid_date.desc&limit=300").catch(() => []),
+          rest(`investment_notifications?select=*&status=eq.${encodeURIComponent("대기")}&order=received_at.desc&limit=50`).catch(() => []),
+          rest("fx_rates?select=*&pair=eq.USDKRW&limit=1").catch(() => [])
         ]);
-        state.data = { allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs };
+        const fxRate = fxRows?.[0]?.rate ? Number(fxRows[0].rate) : 1400;
+        state.data = { allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs, holdings, snapshots, dividends, invNotifs, fxRate };
       } catch (e) {
         if (e.message !== "UNAUTHORIZED") toast(e.message, true);
       } finally {
@@ -667,100 +676,204 @@
       `;
     }
 
+    function effAccVal(s) {
+      const hs = state.data.holdings.filter(h => h.account_id === s.id);
+      if (hs.length === 0) return Number(s.current_value || 0);
+      const hSum = hs.reduce((a, h) => a + holdEvalKrw(h), 0);
+      return hSum + Number(s.cash_balance || 0);
+    }
+    function holdDispPrice(h) { return Number(h.last_price) > 0 ? Number(h.last_price) : Number(h.avg_price || 0); }
+    function holdEvalKrw(h) { return Math.round(Number(h.quantity || 0) * holdDispPrice(h) * (h.currency === "USD" ? state.data.fxRate : 1)); }
+    function holdInvKrw(h) { return Math.round(Number(h.quantity || 0) * Number(h.avg_price || 0) * (h.currency === "USD" ? state.data.fxRate : 1)); }
+    function effAnnualDep(s, linkedMap, yr) {
+      const prior = Number(s.prior_deposit_year) === Number(yr) ? Number(s.prior_year_deposit || 0) : 0;
+      return prior + (linkedMap[s.id] || 0);
+    }
+
     function renderBudgetSavings(cf) {
       const budgets = monthBudgets();
       const jCats = jointCats();
       const goalRow = budgets.find(b => b.budget_type === "공동" && b.category === GOAL_CAT);
       const saveGoal = Number(goalRow?.target_amount || 0);
-      const yearPrefix = state.month.slice(0, 4) + "-";
+      const selYear = Number(state.month.slice(0, 4));
+      const yearPrefix = selYear + "-";
       const yrByAcc = {};
       state.data.allTx.filter(t => t.tx_type === "저축" && t.month.startsWith(yearPrefix) && t.linked_savings_id)
         .forEach(t => { yrByAcc[t.linked_savings_id] = (yrByAcc[t.linked_savings_id] || 0) + Number(t.amount); });
 
-      const isaH = state.data.savings.filter(s => s.account_type === "중개형ISA" && s.owner === "남편").reduce((a, s) => a + (yrByAcc[s.id] || 0), 0);
-      const isaW = state.data.savings.filter(s => s.account_type === "중개형ISA" && s.owner === "아내").reduce((a, s) => a + (yrByAcc[s.id] || 0), 0);
-      const penH = state.data.savings.filter(s => (s.account_type === "연금저축" || s.account_type === "IRP") && s.owner === "남편").reduce((a, s) => a + (yrByAcc[s.id] || 0), 0);
-      const penW = state.data.savings.filter(s => (s.account_type === "연금저축" || s.account_type === "IRP") && s.owner === "아내").reduce((a, s) => a + (yrByAcc[s.id] || 0), 0);
+      const isaH = state.data.savings.filter(s => s.account_type === "중개형ISA" && s.owner === "남편").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
+      const isaW = state.data.savings.filter(s => s.account_type === "중개형ISA" && s.owner === "아내").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
+      const penH = state.data.savings.filter(s => (s.account_type === "연금저축" || s.account_type === "IRP") && s.owner === "남편").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
+      const penW = state.data.savings.filter(s => (s.account_type === "연금저축" || s.account_type === "IRP") && s.owner === "아내").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
+
+      const fAccs = state.pfAccFilter === "ALL" ? state.data.savings : state.data.savings.filter(s => s.id === state.pfAccFilter);
+      const fAccIds = new Set(fAccs.map(s => s.id));
+      const fHolds = state.data.holdings.filter(h => fAccIds.has(h.account_id));
+      const fDivs = state.data.dividends.filter(d => fAccIds.has(d.account_id));
+      const fEvalTotal = fAccs.reduce((a, s) => a + effAccVal(s), 0);
+      const fHoldEval = fHolds.reduce((a, h) => a + holdEvalKrw(h), 0);
+      const fHoldInv = fHolds.reduce((a, h) => a + holdInvKrw(h), 0);
+      const fPl = fHoldEval - fHoldInv;
+      const fPlPct = fHoldInv > 0 ? (fPl * 100 / fHoldInv).toFixed(2) : "0.00";
+      const fDivYr = fDivs.filter(d => d.month.startsWith(yearPrefix)).reduce((a, d) => a + Number(d.amount_krw || 0), 0);
+      const krVal = fHolds.filter(h => h.market === "KR").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const usVal = fHolds.filter(h => h.market === "US").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const cashVal = fAccs.reduce((a, s) => a + Number(s.cash_balance || 0), 0);
+      const allocSum = Math.max(krVal + usVal + cashVal, 1);
 
       return `
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <!-- Budgets -->
-          <div class="card p-5 space-y-4">
-            <div class="flex items-center justify-between">
-              <h2 class="font-bold text-[16px]">${Number(state.month.split("-")[1])}월 목표 예산</h2>
-              <button onclick="copyPrevBudgets()" class="btn btn-soft text-[12px]">전월 예산 복사</button>
+        <div class="space-y-5">
+          ${state.data.invNotifs.length > 0 ? `
+            <div class="card p-4 bg-[#FFF8E6] border-[#FDE68A] flex items-center justify-between gap-4">
+              <div>
+                <div class="font-bold text-[#92400E]">증권사 알림 확인 대기 ${state.data.invNotifs.length}건</div>
+                <div class="text-[12.5px] text-[#B45309]">매수·매도 체결 및 분배금 알림을 확인 후 수량·평단에 반영하세요.</div>
+              </div>
+              <button onclick="openInvNotifModal()" class="btn bg-[#F59E0B] text-white">확인하기</button>
             </div>
-            <div class="space-y-2.5">
-              ${jCats.map(cat => {
-                const cur = Number(budgets.find(b => b.budget_type === "공동" && b.category === cat)?.target_amount || 0);
-                return `
-                  <div class="flex items-center justify-between gap-3">
-                    <span class="text-[13.5px] font-medium">${esc(catIcon(cat))} ${esc(cat)}</span>
-                    <input data-budget-key="공동|${esc(cat)}" value="${cur}" class="inp w-40 text-right tnum" />
-                  </div>
-                `;
-              }).join("")}
-              <div class="border-t border-[#ECEFF2] pt-2.5 space-y-2.5">
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-[13.5px] font-semibold">희찬 용돈</span>
-                  <input data-budget-key="남편용돈|남편용돈" value="${Number(budgets.find(b => b.budget_type === '남편용돈')?.target_amount || 0)}" class="inp w-40 text-right tnum" />
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-[13.5px] font-semibold">지혜 용돈</span>
-                  <input data-budget-key="아내용돈|아내용돈" value="${Number(budgets.find(b => b.budget_type === '아내용돈')?.target_amount || 0)}" class="inp w-40 text-right tnum" />
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-[13.5px] font-semibold text-[#3182F6]">이번 달 총 저축 목표</span>
-                  <input data-budget-key="공동|${GOAL_CAT}" value="${saveGoal}" class="inp w-40 text-right tnum" />
+          ` : ""}
+
+          <!-- Portfolio Summary & Holdings -->
+          <div class="card p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="text-[12.5px] text-[#6B7684] font-medium">총 저축·투자 평가액 (USD/KRW ${Number(state.data.fxRate).toFixed(1)}원)</div>
+                <div class="flex items-baseline gap-3 mt-0.5">
+                  <span class="text-3xl font-bold tnum">${won(fEvalTotal)}</span>
+                  ${fHolds.length > 0 ? `<span class="text-[14px] font-bold tnum ${fPl>=0?'text-[#00A36C]':'text-[#F04452]'}">${fPl>=0?'+':''}${won(fPl)} (${fPl>=0?'+':''}${fPlPct}%)</span>` : ""}
                 </div>
               </div>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="refreshQuotes()" class="btn btn-soft">${state.pfRefreshing ? "시세 갱신중…" : "↻ 실시간 시세 갱신"}</button>
+                <button onclick="openHoldingModal()" class="btn btn-primary">+ 종목 추가</button>
+                <button onclick="openDividendModal()" class="btn bg-[#E6F8F2] text-[#00A36C]">+ 배당 기록</button>
+              </div>
             </div>
-            <button onclick="saveAllBudgets()" class="btn btn-primary w-full py-2.5">목표 예산 일괄 저장</button>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="state.pfAccFilter='ALL';render()" class="badge px-3 py-1.5 cursor-pointer ${state.pfAccFilter==='ALL'?'bg-[#3182F6] text-white':'bg-[#F3F5F7] text-[#4E5968]'}">전체 합산</button>
+              ${state.data.savings.map(s => `<button onclick="state.pfAccFilter='${esc(s.id)}';render()" class="badge px-3 py-1.5 cursor-pointer ${state.pfAccFilter===s.id?'bg-[#3182F6] text-white':'bg-[#F3F5F7] text-[#4E5968]'}">${esc(s.name)}</button>`).join("")}
+              <span class="ml-auto text-[12.5px] text-[#6B7684] tnum">${selYear}년 누적 배당 <strong class="text-[#00A36C]">+${won(fDivYr)}</strong> · 국내 ${(krVal*100/allocSum).toFixed(0)}% / 미국 ${(usVal*100/allocSum).toFixed(0)}% / 현금 ${(cashVal*100/allocSum).toFixed(0)}%</span>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full">
+                <thead>
+                  <tr>
+                    <th>시장</th><th>종목명 (코드)</th><th>계좌</th><th class="text-right">수량</th><th class="text-right">평단 / 현재가</th><th class="text-right">평가액 (원)</th><th class="text-right">손익 (수익률)</th><th class="text-right">리밸런싱</th><th class="text-right">관리</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${fHolds.map(h => {
+                    const ev = holdEvalKrw(h);
+                    const inv = holdInvKrw(h);
+                    const pl = ev - inv;
+                    const pct = inv > 0 ? (pl * 100 / inv).toFixed(1) : "0.0";
+                    const curW = fHoldEval > 0 ? (ev * 100 / fHoldEval) : 0;
+                    const tDiff = Number(h.target_weight) > 0 ? Math.round((Number(h.target_weight) / 100) * fHoldEval) - ev : 0;
+                    const unit = h.currency === "USD" ? "$" : "";
+                    const accName = state.data.savings.find(s => s.id === h.account_id)?.name || "";
+                    return `
+                      <tr>
+                        <td><span class="badge ${h.market==='US'?'bg-[#E6F8F2] text-[#00A36C]':'bg-[#EBF4FF] text-[#3182F6]'}">${esc(h.market)}</span></td>
+                        <td><div class="font-semibold">${esc(h.name)}</div><div class="text-[11.5px] text-[#8B95A1]">${esc(h.ticker)}</div></td>
+                        <td class="text-[12.5px] text-[#6B7684]">${esc(accName)}</td>
+                        <td class="text-right tnum">${Number(h.quantity)}</td>
+                        <td class="text-right tnum text-[12.5px]">${unit}${Number(h.avg_price).toLocaleString()} / <strong>${unit}${holdDispPrice(h).toLocaleString()}</strong></td>
+                        <td class="text-right font-bold tnum">${won(ev)}</td>
+                        <td class="text-right tnum font-semibold ${pl>=0?'text-[#00A36C]':'text-[#F04452]'}">${pl>=0?'+':''}${shortWon(pl)} (${pl>=0?'+':''}${pct}%)</td>
+                        <td class="text-right text-[12px] tnum">${Number(h.target_weight)>0 ? `${curW.toFixed(1)}% / ${Number(h.target_weight)}%<div class="font-semibold ${tDiff>10000?'text-[#3182F6]':tDiff<-10000?'text-[#D97706]':'text-[#00A36C]'}">${Math.abs(tDiff)<10000?'적정':(tDiff>0?'+'+shortWon(tDiff)+' 매수':shortWon(tDiff)+' 축소')}</div>` : "-"}</td>
+                        <td class="text-right whitespace-nowrap">
+                          <button onclick="openHoldingModal('${esc(h.id)}')" class="btn btn-soft py-1 px-2.5 text-[12px]">수정</button>
+                          <button onclick="deleteHolding('${esc(h.id)}','${esc(h.name)}')" class="btn btn-danger py-1 px-2.5 text-[12px] ml-1">삭제</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join("") || `<tr><td colspan="9" class="text-center text-[#8B95A1] py-8">등록된 주식/ETF가 없습니다. 우측 상단 <strong>+ 종목 추가</strong>로 PC에서 간편하게 입력해 보세요!</td></tr>`}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          <!-- Savings Accounts & Tax Limits -->
-          <div class="space-y-5">
-            <div class="card p-5 space-y-3">
-              <div class="flex justify-between items-center">
-                <h2 class="font-bold text-[16px]">부부 연간 절세 한도 (올해 실제 입금)</h2>
-                <span class="text-[12px] text-[#3182F6] font-semibold">저축률 ${cf.saveRate}%</span>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <!-- Budgets -->
+            <div class="card p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <h2 class="font-bold text-[16px]">${Number(state.month.split("-")[1])}월 목표 예산</h2>
+                <button onclick="copyPrevBudgets()" class="btn btn-soft text-[12px]">전월 예산 복사</button>
               </div>
-              ${[
-                ["희찬 중개형 ISA", isaH, 20000000],
-                ["지혜 중개형 ISA", isaW, 20000000],
-                ["희찬 연금저축+IRP", penH, 9000000],
-                ["지혜 연금저축+IRP", penW, 9000000]
-              ].map(([lbl, cur, max]) => `
-                <div class="space-y-1">
-                  <div class="flex justify-between text-[12.5px]">
-                    <span class="font-medium">${lbl}</span>
-                    <span class="tnum font-semibold">${shortWon(cur)} / ${shortWon(max)} (${Math.round(cur*100/max)}%)</span>
+              <div class="space-y-2.5">
+                ${jCats.map(cat => {
+                  const cur = Number(budgets.find(b => b.budget_type === "공동" && b.category === cat)?.target_amount || 0);
+                  return `
+                    <div class="flex items-center justify-between gap-3">
+                      <span class="text-[13.5px] font-medium">${esc(catIcon(cat))} ${esc(cat)}</span>
+                      <input data-budget-key="공동|${esc(cat)}" value="${cur}" class="inp w-40 text-right tnum" />
+                    </div>
+                  `;
+                }).join("")}
+                <div class="border-t border-[#ECEFF2] pt-2.5 space-y-2.5">
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-[13.5px] font-semibold">희찬 용돈</span>
+                    <input data-budget-key="남편용돈|남편용돈" value="${Number(budgets.find(b => b.budget_type === '남편용돈')?.target_amount || 0)}" class="inp w-40 text-right tnum" />
                   </div>
-                  <div class="h-1.5 rounded-full bg-[#EEF1F5] overflow-hidden"><div class="h-full bg-[#00B87C]" style="width:${Math.min(100, cur*100/max)}%"></div></div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-[13.5px] font-semibold">지혜 용돈</span>
+                    <input data-budget-key="아내용돈|아내용돈" value="${Number(budgets.find(b => b.budget_type === '아내용돈')?.target_amount || 0)}" class="inp w-40 text-right tnum" />
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-[13.5px] font-semibold text-[#3182F6]">이번 달 총 저축 목표</span>
+                    <input data-budget-key="공동|${GOAL_CAT}" value="${saveGoal}" class="inp w-40 text-right tnum" />
+                  </div>
                 </div>
-              `).join("")}
+              </div>
+              <button onclick="saveAllBudgets()" class="btn btn-primary w-full py-2.5">목표 예산 일괄 저장</button>
             </div>
 
-            <div class="card p-5 space-y-3">
-              <div class="flex items-center justify-between">
-                <h2 class="font-bold text-[16px]">보유 저축 · 투자 계좌</h2>
-                <button onclick="openSavingsModal()" class="btn btn-primary py-1.5 px-3 text-[12.5px]">+ 계좌 추가</button>
-              </div>
-              ${state.data.savings.map(s => {
-                const locked = s.owner === otherRole(state.session.role);
-                return `
-                  <div class="flex items-center justify-between py-2.5 border-b border-[#F4F6F8] last:border-b-0">
-                    <div>
-                      <div class="font-semibold text-[14px]">${esc(s.name)} <span class="text-[12px] text-[#6B7684] font-normal">(${esc(dRole(s.owner))}${locked ? " 🔒" : ""})</span></div>
-                      <div class="text-[12px] text-[#8B95A1]">${esc(s.account_type)} · ${Number(s.monthly_deposit) > 0 ? "월 " + shortWon(s.monthly_deposit) : "자유납입"} · 올해 입금 ${shortWon(yrByAcc[s.id] || 0)}</div>
+            <!-- Savings Accounts & Tax Limits -->
+            <div class="space-y-5">
+              <div class="card p-5 space-y-3">
+                <div class="flex justify-between items-center">
+                  <h2 class="font-bold text-[16px]">부부 연간 절세 한도 (기납입액 포함)</h2>
+                  <span class="text-[12px] text-[#3182F6] font-semibold">저축률 ${cf.saveRate}%</span>
+                </div>
+                ${[
+                  ["희찬 중개형 ISA", isaH, 20000000],
+                  ["지혜 중개형 ISA", isaW, 20000000],
+                  ["희찬 연금저축+IRP", penH, 9000000],
+                  ["지혜 연금저축+IRP", penW, 9000000]
+                ].map(([lbl, cur, max]) => `
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-[12.5px]">
+                      <span class="font-medium">${lbl}</span>
+                      <span class="tnum font-semibold">${shortWon(cur)} / ${shortWon(max)} (${Math.round(cur*100/max)}%)</span>
                     </div>
-                    <div class="flex items-center gap-2">
-                      <span class="font-bold tnum">${won(s.current_value)}</span>
-                      <button onclick="openSavingsModal('${esc(s.id)}')" class="btn btn-soft py-1 px-2.5 text-[12px]">${locked ? "보기" : "수정"}</button>
-                    </div>
+                    <div class="h-1.5 rounded-full bg-[#EEF1F5] overflow-hidden"><div class="h-full bg-[#00B87C]" style="width:${Math.min(100, cur*100/max)}%"></div></div>
                   </div>
-                `;
-              }).join("") || `<div class="text-[13px] text-[#8B95A1] py-6 text-center">등록된 계좌가 없습니다.</div>`}
+                `).join("")}
+              </div>
+
+              <div class="card p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                  <h2 class="font-bold text-[16px]">보유 저축 · 투자 계좌</h2>
+                  <button onclick="openSavingsModal()" class="btn btn-primary py-1.5 px-3 text-[12.5px]">+ 계좌 추가</button>
+                </div>
+                ${state.data.savings.map(s => {
+                  const locked = s.owner === otherRole(state.session.role);
+                  return `
+                    <div class="flex items-center justify-between py-2.5 border-b border-[#F4F6F8] last:border-b-0">
+                      <div>
+                        <div class="font-semibold text-[14px]">${esc(s.name)} <span class="text-[12px] text-[#6B7684] font-normal">(${esc(dRole(s.owner))}${locked ? " 🔒" : ""})</span></div>
+                        <div class="text-[12px] text-[#8B95A1]">${esc(s.account_type)}${s.brokerage ? " · "+esc(s.brokerage) : ""} · 올해 납입 ${shortWon(effAnnualDep(s, yrByAcc, selYear))}</div>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <span class="font-bold tnum">${won(effAccVal(s))}</span>
+                        <button onclick="openSavingsModal('${esc(s.id)}')" class="btn btn-soft py-1 px-2.5 text-[12px]">${locked ? "보기" : "수정"}</button>
+                      </div>
+                    </div>
+                  `;
+                }).join("") || `<div class="text-[13px] text-[#8B95A1] py-6 text-center">등록된 계좌가 없습니다.</div>`}
+              </div>
             </div>
           </div>
         </div>
@@ -1151,6 +1264,14 @@
           <div><label class="text-[12px] font-semibold text-[#6B7684]">계좌 · 상품명</label><input id="svName" class="inp mt-1" value="${esc(s?.name || "")}" placeholder="예: 희찬 ISA, 비상금 파킹" ${locked ? "disabled" : ""} required /></div>
           <div><label class="text-[12px] font-semibold text-[#6B7684]">현재 잔액 · 평가액 (원)</label><input id="svCur" class="inp mt-1 tnum" value="${s ? s.current_value : ""}" placeholder="0" ${locked ? "disabled" : ""} /></div>
           <div class="grid grid-cols-2 gap-3">
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">올해 기납입액 (앱 도입 전)</label><input id="svPrior" class="inp mt-1 tnum" value="${s && Number(s.prior_year_deposit) > 0 ? s.prior_year_deposit : ""}" placeholder="선택 입력" ${locked ? "disabled" : ""} /></div>
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">예수금 · 현금 (원)</label><input id="svCash" class="inp mt-1 tnum" value="${s && Number(s.cash_balance) > 0 ? s.cash_balance : ""}" placeholder="종목 등록 시 합산" ${locked ? "disabled" : ""} /></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">증권사 (알림 매칭)</label><input id="svBrk" class="inp mt-1" value="${esc(s?.brokerage || "")}" placeholder="예: 메리츠증권" ${locked ? "disabled" : ""} /></div>
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">계좌번호 일부</label><input id="svMask" class="inp mt-1" value="${esc(s?.account_mask || "")}" placeholder="예: 3027" ${locked ? "disabled" : ""} /></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
             <div><label class="text-[12px] font-semibold text-[#6B7684]">월 고정 납입액 (선택)</label><input id="svMon" class="inp mt-1 tnum" value="${s && Number(s.monthly_deposit) > 0 ? s.monthly_deposit : ""}" placeholder="비우면 자유납입" ${locked ? "disabled" : ""} /></div>
             <div><label class="text-[12px] font-semibold text-[#6B7684]">만기일 (선택)</label><input id="svMat" type="date" class="inp mt-1" value="${esc(s?.maturity_date || "")}" ${locked ? "disabled" : ""} /></div>
           </div>
@@ -1179,13 +1300,222 @@
         monthly_deposit: parseWon(document.getElementById("svMon").value) || 0,
         expected_return: existing ? Number(existing.expected_return) : defR,
         tax_rate: existing ? Number(existing.tax_rate) : defT,
-        maturity_date: mat || null
+        maturity_date: mat || null,
+        prior_year_deposit: parseWon(document.getElementById("svPrior").value) || 0,
+        prior_deposit_year: new Date().getFullYear(),
+        cash_balance: parseWon(document.getElementById("svCash").value) || 0,
+        brokerage: document.getElementById("svBrk").value.trim(),
+        account_mask: document.getElementById("svMask").value.trim()
       };
       try {
         if (id) await rest(`savings_accounts?id=eq.${encodeURIComponent(id)}`, "PATCH", payload);
         else await rest("savings_accounts", "POST", payload);
         closeModal(); toast("저축 계좌가 저장되었습니다"); await refreshAll();
       } catch (err) { toast(err.message, true); }
+    }
+
+    async function callQuotesApi(tickers, force = true, includeFx = true) {
+      const s = await ensureSession();
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/stock-quotes`, {
+        method: "POST",
+        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${s.accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ tickers, force, includeFx })
+      });
+      if (!res.ok) throw new Error(`시세 API 오류 (${res.status})`);
+      return res.json();
+    }
+    async function refreshQuotes() {
+      state.pfRefreshing = true; render();
+      try {
+        const uniq = [...new Map(state.data.holdings.map(h => [`${h.market}:${h.ticker}`, { ticker: h.ticker, market: h.market }])).values()];
+        const j = await callQuotesApi(uniq, true, true);
+        const nowIso = new Date().toISOString();
+        let fx = state.data.fxRate;
+        if (j?.fx?.rate > 500) {
+          fx = Number(j.fx.rate);
+          await rest("fx_rates?on_conflict=pair", "POST", { pair: "USDKRW", rate: fx, updated_at: nowIso }, "resolution=merge-duplicates,return=minimal").catch(() => {});
+        }
+        const qMap = Object.fromEntries((j?.quotes || []).filter(q => q.ok).map(q => [`${q.market}:${q.ticker.toUpperCase()}`, q]));
+        let cnt = 0;
+        const other = otherRole(state.session.role);
+        for (const h of state.data.holdings) {
+          const q = qMap[`${h.market}:${h.ticker.toUpperCase()}`];
+          const acc = state.data.savings.find(a => a.id === h.account_id);
+          if (q && acc && acc.owner !== other) {
+            await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", { last_price: q.price, prev_close: q.prevClose, price_updated_at: nowIso, updated_at: nowIso });
+            cnt++;
+          }
+        }
+        toast(`시세 ${cnt}종목 · 환율 ${fx.toFixed(1)}원 갱신 완료!`);
+        await refreshAll();
+      } catch (e) { toast(e.message, true); }
+      finally { state.pfRefreshing = false; render(); }
+    }
+    function openHoldingModal(id = null) {
+      const h = id ? state.data.holdings.find(x => x.id === id) : null;
+      const other = otherRole(state.session.role);
+      const accs = state.data.savings.filter(s => s.owner !== other);
+      showModal(`
+        <div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">${h ? "보유 종목 수정" : "보유 종목 추가"}</h3><button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button></div>
+        <form onsubmit="submitHolding(event,'${esc(h?.id || "")}')" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">계좌</label><select id="hdAcc" class="inp mt-1" required>${accs.map(a=>`<option value="${esc(a.id)}" ${h?.account_id===a.id?'selected':''}>${esc(a.name)}</option>`).join("")}</select></div>
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">시장</label><select id="hdMkt" class="inp mt-1"><option value="KR" ${(h?.market||'KR')==='KR'?'selected':''}>국내 (KRW)</option><option value="US" ${h?.market==='US'?'selected':''}>미국 (USD)</option></select></div>
+          </div>
+          <div class="flex gap-2 items-end">
+            <div class="flex-1"><label class="text-[12px] font-semibold text-[#6B7684]">종목코드 / 티커</label><input id="hdTk" class="inp mt-1" value="${esc(h?.ticker || "")}" placeholder="예: 360750 또는 TLT" required /></div>
+            <button type="button" onclick="lookupHolding()" class="btn btn-soft py-2.5">시세 조회</button>
+          </div>
+          <div><label class="text-[12px] font-semibold text-[#6B7684]">종목명</label><input id="hdName" class="inp mt-1" value="${esc(h?.name || "")}" placeholder="시세 조회 시 자동 입력" required /></div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">보유 수량 (주)</label><input id="hdQty" type="number" step="any" class="inp mt-1 tnum" value="${h ? h.quantity : ""}" required /></div>
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">평단 (원/USD)</label><input id="hdAvg" type="number" step="any" class="inp mt-1 tnum" value="${h ? h.avg_price : ""}" required /></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">목표 비중 % (선택)</label><input id="hdW" type="number" step="any" class="inp mt-1 tnum" value="${h && Number(h.target_weight)>0 ? h.target_weight : ""}" /></div>
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">알림 별칭 (쉼표)</label><input id="hdAl" class="inp mt-1" value="${esc(h?.aliases || "")}" /></div>
+          </div>
+          <input id="hdLast" type="hidden" value="${h ? h.last_price : 0}" />
+          <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal()" class="btn btn-gray">취소</button><button type="submit" class="btn btn-primary px-6">저장</button></div>
+        </form>
+      `);
+    }
+    async function lookupHolding() {
+      const tk = document.getElementById("hdTk").value.trim().toUpperCase();
+      const mk = document.getElementById("hdMkt").value;
+      if (!tk) return;
+      try {
+        const j = await callQuotesApi([{ ticker: tk, market: mk }], true, false);
+        const q = j?.quotes?.[0];
+        if (!q || !q.ok) return toast("종목을 찾지 못했습니다.", true);
+        document.getElementById("hdName").value = q.name;
+        document.getElementById("hdLast").value = q.price;
+        if (!document.getElementById("hdAvg").value) document.getElementById("hdAvg").value = q.price;
+        toast(`${q.name}: ${q.currency === "USD" ? "$"+q.price : won(q.price)}`);
+      } catch (e) { toast(e.message, true); }
+    }
+    async function submitHolding(e, id) {
+      e.preventDefault();
+      const mk = document.getElementById("hdMkt").value;
+      const payload = {
+        id: id || uid("HD"),
+        account_id: document.getElementById("hdAcc").value,
+        ticker: document.getElementById("hdTk").value.trim().toUpperCase().replace(/\.(KS|KQ)$/i, ""),
+        market: mk,
+        name: document.getElementById("hdName").value.trim(),
+        currency: mk === "US" ? "USD" : "KRW",
+        quantity: Number(document.getElementById("hdQty").value) || 0,
+        avg_price: Number(document.getElementById("hdAvg").value) || 0,
+        target_weight: Number(document.getElementById("hdW").value) || 0,
+        last_price: Number(document.getElementById("hdLast").value) || 0,
+        aliases: document.getElementById("hdAl").value.trim(),
+        updated_at: new Date().toISOString()
+      };
+      try {
+        if (id) await rest(`portfolio_holdings?id=eq.${encodeURIComponent(id)}`, "PATCH", payload);
+        else await rest("portfolio_holdings", "POST", payload);
+        closeModal(); toast("종목이 저장되었습니다"); await refreshAll();
+      } catch (err) { toast(err.message, true); }
+    }
+    async function deleteHolding(id, name) {
+      if (!confirm(`'${name}' 종목을 삭제할까요?`)) return;
+      try { await rest(`portfolio_holdings?id=eq.${encodeURIComponent(id)}`, "DELETE"); toast("삭제되었습니다"); await refreshAll(); } catch (err) { toast(err.message, true); }
+    }
+    function openDividendModal() {
+      const other = otherRole(state.session.role);
+      const accs = state.data.savings.filter(s => s.owner !== other);
+      showModal(`
+        <div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">배당·분배금 기록</h3><button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button></div>
+        <form onsubmit="submitDividend(event)" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">계좌</label><select id="dvAcc" class="inp mt-1" required>${accs.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select></div>
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">입금일</label><input id="dvDate" type="date" class="inp mt-1" value="${todayStr()}" required /></div>
+          </div>
+          <div><label class="text-[12px] font-semibold text-[#6B7684]">종목명</label><input id="dvName" class="inp mt-1" placeholder="예: TLT, TIGER 미국배당다우존스" required /></div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">통화</label><select id="dvCur" class="inp mt-1"><option value="KRW">KRW</option><option value="USD">USD</option></select></div>
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">세후 수령액</label><input id="dvAmt" type="number" step="any" class="inp mt-1 tnum" required /></div>
+          </div>
+          <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal()" class="btn btn-gray">취소</button><button type="submit" class="btn btn-primary px-6">저장</button></div>
+        </form>
+      `);
+    }
+    async function submitDividend(e) {
+      e.preventDefault();
+      const cur = document.getElementById("dvCur").value;
+      const amt = Number(document.getElementById("dvAmt").value) || 0;
+      const dStr = document.getElementById("dvDate").value;
+      try {
+        await rest("dividend_logs", "POST", {
+          id: uid("DV"), account_id: document.getElementById("dvAcc").value,
+          paid_date: dStr, month: dStr.slice(0, 7), name: document.getElementById("dvName").value.trim(),
+          currency: cur, amount_native: amt, amount_krw: Math.round(amt * (cur === "USD" ? state.data.fxRate : 1)),
+          fx_rate: cur === "USD" ? state.data.fxRate : 1, source: "수동"
+        });
+        closeModal(); toast("배당 기록 저장 완료"); await refreshAll();
+      } catch (err) { toast(err.message, true); }
+    }
+    function openInvNotifModal() {
+      const other = otherRole(state.session.role);
+      const accs = state.data.savings.filter(s => s.owner !== other);
+      showModal(`
+        <div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">증권사 알림 확인 대기</h3><button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button></div>
+        <div class="space-y-3">
+          ${state.data.invNotifs.map(n => `
+            <div class="bg-[#F3F5F7] rounded-xl p-3 space-y-2">
+              <div class="flex justify-between text-[12px]"><span class="badge bg-[#FFF8E6] text-[#D97706]">${esc(n.event_type)}</span><span class="text-[#8B95A1]">${kstDateTime(n.received_at)}</span></div>
+              <div class="font-bold">${esc(n.ticker_or_name)} · ${esc(n.currency)} ${n.event_type==="분배금"?n.amount_native:`${n.quantity}주 @ ${n.unit_price}`}</div>
+              <div class="text-[11.5px] text-[#6B7684]">${esc(n.brokerage)} ${esc(n.account_hint)}</div>
+              <select id="inAcc_${esc(n.id)}" class="inp py-1.5 text-[12.5px]">${accs.map(a=>`<option value="${esc(a.id)}" ${n.matched_account_id===a.id?'selected':''}>${esc(a.name)}</option>`).join("")}</select>
+              <div class="flex gap-2">
+                <button onclick="ignoreInvNotif('${esc(n.id)}')" class="btn btn-gray flex-1">무시</button>
+                <button onclick="applyInvNotif('${esc(n.id)}')" class="btn btn-primary flex-1">반영</button>
+              </div>
+            </div>
+          `).join("") || `<div class="text-center text-[#8B95A1] py-6">대기 중인 알림이 없습니다.</div>`}
+        </div>
+      `);
+    }
+    async function applyInvNotif(id) {
+      const n = state.data.invNotifs.find(x => x.id === id);
+      if (!n) return;
+      const accId = document.getElementById(`inAcc_${id}`)?.value;
+      if (!accId) return toast("계좌를 먼저 선택해 주세요.", true);
+      try {
+        if (n.event_type === "분배금") {
+          const dStr = todayStr();
+          await rest("dividend_logs", "POST", {
+            id: uid("DV"), account_id: accId, holding_id: n.matched_holding_id || null,
+            paid_date: dStr, month: dStr.slice(0, 7), ticker: n.ticker_or_name, name: n.ticker_or_name,
+            currency: n.currency, amount_native: Number(n.amount_native),
+            amount_krw: Math.round(Number(n.amount_native) * (n.currency === "USD" ? state.data.fxRate : 1)),
+            fx_rate: n.currency === "USD" ? state.data.fxRate : 1, memo: n.brokerage || "", source: "알림"
+          });
+        } else {
+          const h = state.data.holdings.find(x => x.id === n.matched_holding_id);
+          const q = Number(n.quantity || 0), p = Number(n.unit_price || 0);
+          if (h) {
+            if (n.event_type === "매수") {
+              const nq = Number(h.quantity) + q;
+              const na = nq > 0 ? ((Number(h.quantity) * Number(h.avg_price)) + (q * p)) / nq : p;
+              await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", { quantity: nq, avg_price: na, updated_at: new Date().toISOString() });
+            } else {
+              await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", { quantity: Math.max(0, Number(h.quantity) - q), updated_at: new Date().toISOString() });
+            }
+          } else if (n.event_type === "매수") {
+            await rest("portfolio_holdings", "POST", {
+              id: uid("HD"), account_id: accId, ticker: String(n.ticker_or_name).toUpperCase().slice(0, 12),
+              market: n.currency === "USD" ? "US" : "KR", name: n.ticker_or_name, currency: n.currency,
+              quantity: q, avg_price: p, updated_at: new Date().toISOString()
+            });
+          }
+        }
+        await rest(`investment_notifications?id=eq.${encodeURIComponent(id)}`, "PATCH", { status: "반영", matched_account_id: accId });
+        closeModal(); toast(`'${n.ticker_or_name}' ${n.event_type} 반영 완료!`); await refreshAll();
+      } catch (err) { toast(err.message, true); }
+    }
+    async function ignoreInvNotif(id) {
+      try { await rest(`investment_notifications?id=eq.${encodeURIComponent(id)}`, "PATCH", { status: "무시" }); closeModal(); toast("무시 처리했습니다"); await refreshAll(); } catch (err) { toast(err.message, true); }
     }
     async function deleteSavings(id, name) {
       if (!confirm(`'${name}' 계좌를 삭제할까요?`)) return;
