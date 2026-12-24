@@ -45,10 +45,10 @@
 
     const JOINT_CATS = ["주거·공과금","통신·구독","보험·세금","장보기·생필품","외식·배달·카페","교통·차량","의료·건강","경조사·가족","여행·취미·기타"];
     const INCOME_CATS = ["급여","상여·보너스","배당·이자","부수입·기타","수입"];
-    const SAVINGS_TYPES = ["파킹CMA","예적금","중개형ISA","연금저축","IRP","일반주식","일반ETF"];
+    const SAVINGS_TYPES = ["파킹CMA","예적금","중개형ISA","연금저축","IRP","일반주식","일반ETF","가상화폐"];
     const SAVINGS_ONLY_TYPES = ["파킹CMA","예적금"];
     const TAX_ADV_TYPES = ["중개형ISA","연금저축","IRP"];
-    const INVEST_ONLY_TYPES = ["일반주식"];
+    const INVEST_ONLY_TYPES = ["일반주식","가상화폐"];
     const TX_TYPES = ["지출","수입","저축","이체"];
     const GOAL_CAT = "월저축목표";
 
@@ -60,6 +60,7 @@
       "IRP": [6.5, 0.0],
       "일반주식": [7.5, 15.4],
       "일반ETF": [7.5, 15.4],
+      "가상화폐": [10.0, 0.0],
     };
     const accCategory = t => SAVINGS_ONLY_TYPES.includes(t) ? "savings" : TAX_ADV_TYPES.includes(t) ? "tax" : "invest";
     const isInvestType = t => !SAVINGS_ONLY_TYPES.includes(t);
@@ -844,20 +845,23 @@
 
       const krSum = state.data.holdings.filter(h => h.market === "KR").reduce((a, h) => a + holdEvalKrw(h), 0);
       const usSum = state.data.holdings.filter(h => h.market === "US").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const crSum = state.data.holdings.filter(h => h.market === "CRYPTO").reduce((a, h) => a + holdEvalKrw(h), 0);
       const cashKrwSum = allAccs.reduce((a, s) => a + Number(s.cash_balance || 0), 0);
       const cashUsdKrwSum = allAccs.reduce((a, s) => a + Math.round(Number(s.cash_balance_usd || 0) * state.data.fxRate), 0);
       const cashSum = cashKrwSum + cashUsdKrwSum;
       const savOnlySum = allAccs.filter(s => !isInvestType(s.account_type)).reduce((a, s) => a + Number(s.current_value || 0), 0);
       const allocSlices = state.pfAllocMode === "currency" ? [
-        { label: "원화 (KRW)", val: krSum + cashKrwSum + savOnlySum, color: "#3182F6" },
-        { label: "달러 (USD)", val: usSum + cashUsdKrwSum, color: "#00B87C" }
+        { label: "원화 (KRW)", val: krSum + state.data.holdings.filter(h => h.market === "CRYPTO" && h.currency !== "USD").reduce((a, h) => a + holdEvalKrw(h), 0) + cashKrwSum + savOnlySum, color: "#3182F6" },
+        { label: "달러 (USD)", val: usSum + state.data.holdings.filter(h => h.market === "CRYPTO" && h.currency === "USD").reduce((a, h) => a + holdEvalKrw(h), 0) + cashUsdKrwSum, color: "#00B87C" }
       ] : state.pfAllocMode === "type" ? [
         { label: "절세 (ISA·연금)", val: allAccs.filter(s => TAX_ADV_TYPES.includes(s.account_type)).reduce((a, s) => a + effAccVal(s), 0), color: "#00B87C" },
-        { label: "일반 주식·ETF", val: allAccs.filter(s => INVEST_ONLY_TYPES.includes(s.account_type) || s.account_type === "일반ETF").reduce((a, s) => a + effAccVal(s), 0), color: "#3182F6" },
+        { label: "일반 주식·ETF", val: allAccs.filter(s => s.account_type === "일반주식" || s.account_type === "일반ETF").reduce((a, s) => a + effAccVal(s), 0), color: "#3182F6" },
+        { label: "가상화폐", val: allAccs.filter(s => s.account_type === "가상화폐").reduce((a, s) => a + effAccVal(s), 0), color: "#7C3AED" },
         { label: "저축 (예적금·파킹)", val: savOnlySum, color: "#F59E0B" }
       ] : [
         { label: "국내 주식·ETF", val: krSum, color: "#3182F6" },
         { label: "미국 주식·ETF", val: usSum, color: "#00B87C" },
+        { label: "가상화폐", val: crSum, color: "#7C3AED" },
         { label: "예수금·저축", val: cashSum + savOnlySum, color: "#F59E0B" }
       ];
 
@@ -1054,9 +1058,11 @@
                           const ds = schedMap[`${h.market}:${String(h.ticker).toUpperCase()}`];
                           const hDivBadge = ds && ds.cadence && ds.cadence !== "없음"
                             ? ` <span class="badge bg-[#E6F8F2] text-[#00A36C] ml-1">${esc(ds.cadence)}</span>` : "";
+                          const mktCls = h.market === "US" ? "bg-[#E6F8F2] text-[#00A36C]" : h.market === "CRYPTO" ? "bg-[#F3E8FF] text-[#7C3AED]" : "bg-[#EBF4FF] text-[#3182F6]";
+                          const mktLbl = h.market === "CRYPTO" ? "코인" : h.market;
                           return `
                             <tr>
-                              <td><span class="badge ${h.market==='US'?'bg-[#E6F8F2] text-[#00A36C]':'bg-[#EBF4FF] text-[#3182F6]'}">${esc(h.market)}</span></td>
+                              <td><span class="badge ${mktCls}">${esc(mktLbl)}</span></td>
                               <td><div class="font-semibold">${esc(h.name)}${hDivBadge}</div><div class="text-[11.5px] text-[#8B95A1]">${esc(h.ticker)}${ds && Number(ds.annual_per_share) > 0 ? ` · 연 예상 ${shortWon(Math.round(Number(h.quantity) * Number(ds.annual_per_share) * (h.currency==="USD"?state.data.fxRate:1) * (1 - divTaxRate(s.account_type, h.market))))}` : ""}</div></td>
                               <td class="text-right tnum">${Number(h.quantity)}</td>
                               <td class="text-right tnum text-[12.5px]">${unit}${Number(h.avg_price).toLocaleString()} / <strong>${unit}${holdDispPrice(h).toLocaleString()}</strong></td>
@@ -1761,7 +1767,7 @@
         <form onsubmit="submitHolding(event,'${esc(h?.id || "")}')" class="space-y-3">
           <div class="grid grid-cols-2 gap-3">
             <div><label class="text-[12px] font-semibold text-[#6B7684]">계좌</label><select id="hdAcc" class="inp mt-1" required>${accs.map(a=>`<option value="${esc(a.id)}" ${initAcc===a.id?'selected':''}>${esc(a.name)}</option>`).join("")}</select></div>
-            <div><label class="text-[12px] font-semibold text-[#6B7684]">시장</label><select id="hdMkt" class="inp mt-1"><option value="KR" ${(h?.market||'KR')==='KR'?'selected':''}>국내 (KRW)</option><option value="US" ${h?.market==='US'?'selected':''}>미국 (USD)</option></select></div>
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">시장</label><select id="hdMkt" class="inp mt-1"><option value="KR" ${(h?.market||'KR')==='KR'?'selected':''}>국내 (KRW)</option><option value="US" ${h?.market==='US'?'selected':''}>미국 (USD)</option><option value="CRYPTO" ${h?.market==='CRYPTO'?'selected':''}>가상화폐 (코인)</option></select></div>
           </div>
           ${!h ? `
             <div class="bg-[#F5F8FF] border border-[#DBEAFE] rounded-xl p-3 space-y-2">
@@ -1801,7 +1807,7 @@
         window._hdHits = list;
         box.innerHTML = list.map((it, i) => `
           <button type="button" onclick="pickHoldingHit(${i})" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white flex justify-between items-center text-[12.5px]">
-            <span><span class="badge ${it.market==='US'?'bg-[#E6F8F2] text-[#00A36C]':'bg-[#EBF4FF] text-[#3182F6]'} mr-1.5">${it.market}</span><strong>${esc(it.name)}</strong></span>
+            <span><span class="badge ${it.market==='US'?'bg-[#E6F8F2] text-[#00A36C]':it.market==='CRYPTO'?'bg-[#F3E8FF] text-[#7C3AED]':'bg-[#EBF4FF] text-[#3182F6]'} mr-1.5">${it.market==='CRYPTO'?'코인':it.market}</span><strong>${esc(it.name)}</strong></span>
             <span class="text-[#6B7684] tnum">${esc(it.ticker)}</span>
           </button>
         `).join("") || `<div class="text-[12px] text-[#8B95A1] py-1">검색 결과가 없습니다.</div>`;
@@ -1836,10 +1842,10 @@
       const payload = {
         id: id || uid("HD"),
         account_id: document.getElementById("hdAcc").value,
-        ticker: document.getElementById("hdTk").value.trim().toUpperCase().replace(/\.(KS|KQ)$/i, ""),
+        ticker: document.getElementById("hdTk").value.trim().toUpperCase().replace(/\.(KS|KQ)$/i, "").replace(/^(KRW|USDT)-/i, ""),
         market: mk,
         name: document.getElementById("hdName").value.trim(),
-        currency: mk === "US" ? "USD" : "KRW",
+        currency: mk === "US" ? "USD" : (document.getElementById("hdCur")?.value || "KRW"),
         quantity: Number(document.getElementById("hdQty").value) || 0,
         avg_price: Number(document.getElementById("hdAvg").value) || 0,
         target_weight: Number(document.getElementById("hdW").value) || 0,
@@ -1963,7 +1969,7 @@
                 ${rows.map((r, i) => `
                   <tr>
                     <td><input type="checkbox" ${r.checked?"checked":""} onchange="window._ssRows[${i}].checked=this.checked" class="accent-[#3182F6]" /></td>
-                    <td><select onchange="window._ssRows[${i}].market=this.value;window._ssRows[${i}].currency=this.value==='US'?'USD':'KRW'" class="border rounded px-1 py-0.5"><option value="KR" ${r.market==='KR'?'selected':''}>KR</option><option value="US" ${r.market==='US'?'selected':''}>US</option></select></td>
+                    <td><select onchange="window._ssRows[${i}].market=this.value;window._ssRows[${i}].currency=this.value==='US'?'USD':'KRW'" class="border rounded px-1 py-0.5"><option value="KR" ${r.market==='KR'?'selected':''}>KR</option><option value="US" ${r.market==='US'?'selected':''}>US</option><option value="CRYPTO" ${r.market==='CRYPTO'?'selected':''}>코인</option></select></td>
                     <td><input value="${esc(r.ticker)}" oninput="window._ssRows[${i}].ticker=this.value.toUpperCase()" class="border rounded px-1.5 py-0.5 w-16" /></td>
                     <td><input value="${esc(r.name)}" oninput="window._ssRows[${i}].name=this.value" class="border rounded px-1.5 py-0.5 w-28" /></td>
                     <td><input type="number" step="any" value="${r.quantity}" oninput="window._ssRows[${i}].quantity=Number(this.value)" class="border rounded px-1.5 py-0.5 w-16 text-right tnum" /></td>
@@ -1994,7 +2000,7 @@
           const exist = accH.find(h => h.ticker.toUpperCase() === tk && h.market === r.market);
           const payload = {
             account_id: accId, ticker: tk, market: r.market, name: r.name || tk,
-            currency: r.market === "US" ? "USD" : "KRW",
+            currency: r.market === "US" ? "USD" : (r.currency === "USD" ? "USD" : "KRW"),
             quantity: Number(r.quantity) || 0, avg_price: Number(r.avg_price) || 0,
             last_price: Number(r.current_price) || 0, updated_at: new Date().toISOString()
           };
