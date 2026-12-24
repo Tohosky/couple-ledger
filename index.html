@@ -141,7 +141,7 @@
       data: {
         allTx: [], budgets: [], fixed: [], fixedLogs: [], savings: [],
         pms: [], rules: [], customCats: [], excluded: [], logs: [],
-        holdings: [], snapshots: [], dividends: [], invNotifs: [], fxRate: 1400
+        holdings: [], snapshots: [], dividends: [], divSchedules: [], invNotifs: [], fxRate: 1400
       },
       pfAccFilter: "ALL",
       pfAccFilter: "ALL",
@@ -239,7 +239,7 @@
       render();
       try {
         const m = encodeURIComponent(state.month);
-        const [allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs, holdings, snapshots, dividends, invNotifs, fxRows] = await Promise.all([
+        const [allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs, holdings, snapshots, dividends, divSchedules, invNotifs, fxRows] = await Promise.all([
           rest("transactions?select=*&order=occurred_at.desc&limit=1000"),
           rest("monthly_budgets?select=*&order=id.asc"),
           rest("fixed_expenses?select=*&order=pay_day.asc"),
@@ -253,11 +253,12 @@
           rest("portfolio_holdings?select=*&order=id.asc").catch(() => []),
           rest("portfolio_snapshots?select=*&order=month.asc").catch(() => []),
           rest("dividend_logs?select=*&order=paid_date.desc&limit=300").catch(() => []),
+          rest("dividend_schedules?select=*").catch(() => []),
           rest(`investment_notifications?select=*&status=eq.${encodeURIComponent("대기")}&order=received_at.desc&limit=50`).catch(() => []),
           rest("fx_rates?select=*&pair=eq.USDKRW&limit=1").catch(() => [])
         ]);
         const fxRate = fxRows?.[0]?.rate ? Number(fxRows[0].rate) : 1400;
-        state.data = { allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs, holdings, snapshots, dividends, invNotifs, fxRate };
+        state.data = { allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs, holdings, snapshots, dividends, divSchedules, invNotifs, fxRate };
       } catch (e) {
         if (e.message !== "UNAUTHORIZED") toast(e.message, true);
       } finally {
@@ -853,10 +854,37 @@
         month: ym,
         eval: state.data.snapshots.filter(s => s.month === ym).reduce((a, s) => a + Number(s.eval_value || 0), 0)
       })).filter(x => x.eval > 0);
-      const divSeries = last6.map(ym => ({
-        month: ym,
-        amt: state.data.dividends.filter(d => d.month === ym).reduce((a, d) => a + Number(d.amount_krw || 0), 0)
-      }));
+      const schedMap = Object.fromEntries((state.data.divSchedules || []).map(ds => [ds.symbol_key, ds]));
+      const accMapById = Object.fromEntries(allAccs.map(a => [a.id, a]));
+      const divTaxRate = (accType, market) => {
+        if (TAX_ADV_TYPES.includes(accType)) return 0; // ISA·연금·IRP 과세이연/비과세
+        return market === "US" ? 0.15 : 0.154;
+      };
+      // Build 1..12 monthly dividend projection from holdings' ex-dividend schedules (after tax)
+      const estMonthMap = {};
+      for (let m = 1; m <= 12; m++) estMonthMap[String(m).padStart(2, "0")] = 0;
+      let estAnnualDivTotal = 0;
+      for (const h of state.data.holdings) {
+        const ds = schedMap[`${h.market}:${String(h.ticker).toUpperCase()}`];
+        if (!ds || !Array.isArray(ds.events_json) || ds.events_json.length === 0) continue;
+        const acc = accMapById[h.account_id];
+        const fx = h.currency === "USD" ? state.data.fxRate : 1;
+        const afterTax = 1 - divTaxRate(acc?.account_type || "", h.market);
+        const qty = Number(h.quantity || 0);
+        for (const ev of ds.events_json) {
+          const mm = String(ev.month || "").slice(5, 7);
+          const amtKrw = Math.round(qty * Number(ev.amount || 0) * fx * afterTax);
+          if (estMonthMap[mm] !== undefined) {
+            estMonthMap[mm] += amtKrw;
+            estAnnualDivTotal += amtKrw;
+          }
+        }
+      }
+      const hasAutoSched = estAnnualDivTotal > 0;
+      const divDisplayTotal = hasAutoSched ? estAnnualDivTotal : totalDivYr;
+      const divSeries = hasAutoSched
+        ? last6.map(ym => ({ month: ym, amt: estMonthMap[ym.slice(5, 7)] || 0 }))
+        : last6.map(ym => ({ month: ym, amt: state.data.dividends.filter(d => d.month === ym).reduce((a, d) => a + Number(d.amount_krw || 0), 0) }));
 
       return `
         <div class="space-y-5">
@@ -877,7 +905,7 @@
               <div class="flex flex-wrap items-baseline gap-3 mt-1">
                 <span class="text-3xl font-bold tnum">${won(totalEval)}</span>
                 ${state.data.holdings.length > 0 ? `<span class="text-[15px] font-bold tnum ${totalPl>=0?'text-[#00A36C]':'text-[#F04452]'}">${totalPl>=0?'+':''}${won(totalPl)} (${totalPl>=0?'+':''}${totalPlPct}%)</span>` : ""}
-                ${totalDivYr > 0 ? `<span class="badge bg-[#E6F8F2] text-[#00A36C] tnum">${selYear} 배당 +${won(totalDivYr)}</span>` : ""}
+                ${divDisplayTotal > 0 ? `<span class="badge bg-[#E6F8F2] text-[#00A36C] tnum">${hasAutoSched ? "예상 연배당" : selYear + " 배당"} +${won(divDisplayTotal)}</span>` : ""}
               </div>
             </div>
             <div class="flex flex-wrap gap-2">
@@ -903,10 +931,10 @@
             </div>
             <div class="card p-5 space-y-2">
               <div class="flex justify-between items-center">
-                <h3 class="font-bold text-[14.5px]">월별 배당 · 분배금</h3>
-                <span class="text-[12px] text-[#00A36C] font-bold tnum">${shortWon(totalDivYr)}</span>
+                <h3 class="font-bold text-[14.5px]">월별 배당 · 분배금 ${hasAutoSched ? `<span class="text-[11px] text-[#8B95A1] font-normal">배당락 기준</span>` : ""}</h3>
+                <span class="text-[12px] text-[#00A36C] font-bold tnum">연 ${shortWon(divDisplayTotal)}</span>
               </div>
-              ${renderMiniBars(divSeries, "#00B87C", "month", "amt", "배당 기록 시 월별 막대로 표시됩니다")}
+              ${renderMiniBars(divSeries, "#00B87C", "month", "amt", "시세 갱신 시 배당 일정이 자동 표시됩니다")}
             </div>
           </div>
 
@@ -1011,10 +1039,13 @@
                           const curW = accHoldEval > 0 ? (ev * 100 / accHoldEval) : 0;
                           const tDiff = Number(h.target_weight) > 0 ? Math.round((Number(h.target_weight) / 100) * accHoldEval) - ev : 0;
                           const unit = h.currency === "USD" ? "$" : "";
+                          const ds = schedMap[`${h.market}:${String(h.ticker).toUpperCase()}`];
+                          const hDivBadge = ds && ds.cadence && ds.cadence !== "없음"
+                            ? ` <span class="badge bg-[#E6F8F2] text-[#00A36C] ml-1">${esc(ds.cadence)}</span>` : "";
                           return `
                             <tr>
                               <td><span class="badge ${h.market==='US'?'bg-[#E6F8F2] text-[#00A36C]':'bg-[#EBF4FF] text-[#3182F6]'}">${esc(h.market)}</span></td>
-                              <td><div class="font-semibold">${esc(h.name)}</div><div class="text-[11.5px] text-[#8B95A1]">${esc(h.ticker)}</div></td>
+                              <td><div class="font-semibold">${esc(h.name)}${hDivBadge}</div><div class="text-[11.5px] text-[#8B95A1]">${esc(h.ticker)}${ds && Number(ds.annual_per_share) > 0 ? ` · 연 예상 ${shortWon(Math.round(Number(h.quantity) * Number(ds.annual_per_share) * (h.currency==="USD"?state.data.fxRate:1) * (1 - divTaxRate(s.account_type, h.market))))}` : ""}</div></td>
                               <td class="text-right tnum">${Number(h.quantity)}</td>
                               <td class="text-right tnum text-[12.5px]">${unit}${Number(h.avg_price).toLocaleString()} / <strong>${unit}${holdDispPrice(h).toLocaleString()}</strong></td>
                               <td class="text-right font-bold tnum">${won(ev)}</td>
@@ -1647,8 +1678,25 @@
       state.pfRefreshing = true; render();
       try {
         const uniq = [...new Map(state.data.holdings.map(h => [`${h.market}:${h.ticker}`, { ticker: h.ticker, market: h.market }])).values()];
-        const j = await callQuotesApi(uniq, true, true);
+        const [j, divJson] = await Promise.all([
+          callQuotesApi(uniq, true, true),
+          fetch(`${SUPABASE_URL}/functions/v1/stock-quotes`, {
+            method: "POST",
+            headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${(await ensureSession()).accessToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "dividends", tickers: uniq, force: false })
+          }).then(r => r.ok ? r.json() : null).catch(() => null)
+        ]);
         const nowIso = new Date().toISOString();
+        if (Array.isArray(divJson?.schedules)) {
+          for (const ds of divJson.schedules) {
+            if (!ds.ok) continue;
+            await rest("dividend_schedules?on_conflict=symbol_key", "POST", {
+              symbol_key: ds.symbolKey, ticker: ds.ticker, market: ds.market, currency: ds.currency,
+              cadence: ds.cadence, annual_per_share: ds.annualPerShare, last_amount: ds.lastAmount,
+              last_ex_date: ds.lastExDate || null, events_json: ds.events || [], updated_at: nowIso
+            }, "resolution=merge-duplicates,return=minimal").catch(() => {});
+          }
+        }
         let fx = state.data.fxRate;
         if (j?.fx?.rate > 500) {
           fx = Number(j.fx.rate);
