@@ -1002,6 +1002,7 @@
                     <div>
                       <div class="flex items-center gap-2">
                         <span class="badge bg-[#FFF8E6] text-[#D97706]">${esc(s.account_type)}</span>
+                        ${Number(s.tax_rate) === 0 ? `<span class="badge bg-[#E6F8F2] text-[#00A36C]">비과세</span>` : ""}
                         <span class="font-bold text-[16px]">${esc(s.name)}</span>
                         <span class="text-[12.5px] text-[#6B7684]">${esc(dRole(s.owner))}${locked ? " 🔒" : ""}</span>
                       </div>
@@ -1515,6 +1516,14 @@
             <input id="svPrior" class="inp mt-1 tnum" value="${s && Number(s.prior_year_deposit) > 0 ? s.prior_year_deposit : ""}" placeholder="올해 이미 납입한 금액" ${locked ? "disabled" : ""} />
           </div>
 
+          <div id="svSavingsOptWrap" class="grid grid-cols-2 gap-3 items-end">
+            <div><label class="text-[12px] font-semibold text-[#6B7684]">적용 금리 (%)</label><input id="svRate" type="number" step="any" class="inp mt-1 tnum" value="${s ? Number(s.expected_return) : 3.1}" placeholder="예: 4.5" ${locked ? "disabled" : ""} /></div>
+            <label class="flex items-center gap-2 bg-[#F3F5F7] rounded-xl px-3 py-2.5 text-[13px] font-semibold cursor-pointer">
+              <input id="svTaxFree" type="checkbox" class="w-4 h-4 accent-[#00B87C]" ${s && Number(s.tax_rate) === 0 ? "checked" : ""} ${locked ? "disabled" : ""} />
+              <span>비과세 (세율 0%)</span>
+            </label>
+          </div>
+
           <div class="grid grid-cols-2 gap-3">
             <div id="svMonWrap"><label class="text-[12px] font-semibold text-[#6B7684]">월 고정 납입액 (선택)</label><input id="svMon" class="inp mt-1 tnum" value="${s && Number(s.monthly_deposit) > 0 ? s.monthly_deposit : ""}" placeholder="비우면 자유납입" ${locked ? "disabled" : ""} /></div>
             <div id="svMatWrap"><label class="text-[12px] font-semibold text-[#6B7684]">만기일 (선택)</label><input id="svMat" type="date" class="inp mt-1" value="${esc(s?.maturity_date || "")}" ${locked ? "disabled" : ""} /></div>
@@ -1619,6 +1628,7 @@
       const at = document.getElementById("svType")?.value || "";
       document.getElementById("svInvestWrap").style.display = inv ? "" : "none";
       document.getElementById("svPriorWrap").style.display = tax ? "" : "none";
+      document.getElementById("svSavingsOptWrap").style.display = inv ? "none" : "";
       document.getElementById("svMatWrap").style.display = (cat === "savings" || at === "중개형ISA") ? "" : "none";
       const chainBtn = document.getElementById("svChainBtn");
       if (chainBtn) chainBtn.style.display = inv ? "" : "none";
@@ -1640,8 +1650,8 @@
         name: document.getElementById("svName").value.trim(),
         current_value: hasHoldings ? Number(existing.current_value) : (parseWon(document.getElementById("svCur").value) || 0),
         monthly_deposit: parseWon(document.getElementById("svMon").value) || 0,
-        expected_return: existing ? Number(existing.expected_return) : defR,
-        tax_rate: existing ? Number(existing.tax_rate) : defT,
+        expected_return: !inv ? (Number(document.getElementById("svRate")?.value) || defR) : (existing ? Number(existing.expected_return) : defR),
+        tax_rate: !inv ? (document.getElementById("svTaxFree")?.checked ? 0 : 15.4) : (existing ? Number(existing.tax_rate) : defT),
         maturity_date: (at === "중개형ISA" || !inv) ? (mat || null) : null,
         prior_year_deposit: tax ? (parseWon(document.getElementById("svPrior").value) || 0) : 0,
         prior_deposit_year: new Date().getFullYear(),
