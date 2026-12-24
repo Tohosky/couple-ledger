@@ -127,11 +127,13 @@
     };
     const uid = p => `${p}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
+    const _savedUi = (() => { try { return JSON.parse(localStorage.getItem("cl_pc_ui") || "{}"); } catch { return {}; } })();
+    const _validTabs = ["dashboard","fixed","tx","budget","invest","settings"];
     const state = {
       session: loadSession(),
-      month: nowYm(),
-      tab: "dashboard",
-      settingsTab: "cats",
+      month: /^\d{4}-\d{2}$/.test(_savedUi.month || "") ? _savedUi.month : nowYm(),
+      tab: _validTabs.includes(_savedUi.tab) ? _savedUi.tab : "dashboard",
+      settingsTab: _savedUi.settingsTab || "cats",
       loading: false,
       txFilterBudget: "전체",
       txFilterType: "전체",
@@ -144,13 +146,23 @@
         holdings: [], snapshots: [], dividends: [], divSchedules: [], invNotifs: [], fxRate: 1400
       },
       pfAccFilter: "ALL",
-      pfAccFilter: "ALL",
-      pfTypeFilter: "ALL",
-      pfAllocMode: "market",
+      pfTypeFilter: _savedUi.pfTypeFilter || "ALL",
+      pfAllocMode: _savedUi.pfAllocMode || "market",
       pfRefreshing: false,
       ssPreview: null,
       ssLoading: false
     };
+    function saveUiState() {
+      try {
+        localStorage.setItem("cl_pc_ui", JSON.stringify({
+          tab: state.tab,
+          settingsTab: state.settingsTab,
+          month: state.month,
+          pfTypeFilter: state.pfTypeFilter,
+          pfAllocMode: state.pfAllocMode
+        }));
+      } catch {}
+    }
 
     function loadSession() {
       try { return JSON.parse(localStorage.getItem("cl_pc_session") || "null"); } catch { return null; }
@@ -920,7 +932,7 @@
               <div class="flex justify-between items-center">
                 <h3 class="font-bold text-[14.5px]">자산 비중</h3>
                 <div class="flex gap-1">
-                  ${[["market","국가"],["currency","통화"],["type","유형"]].map(([k,l]) => `<button onclick="state.pfAllocMode='${k}';render()" class="badge cursor-pointer ${state.pfAllocMode===k?'bg-[#EBF4FF] text-[#3182F6]':'bg-[#F3F5F7] text-[#6B7684]'}">${l}</button>`).join("")}
+                  ${[["market","국가"],["currency","통화"],["type","유형"]].map(([k,l]) => `<button onclick="state.pfAllocMode='${k}';saveUiState();render()" class="badge cursor-pointer ${state.pfAllocMode===k?'bg-[#EBF4FF] text-[#3182F6]':'bg-[#F3F5F7] text-[#6B7684]'}">${l}</button>`).join("")}
                 </div>
               </div>
               ${renderSvgDonut(allocSlices, "총 자산", shortWon(totalEval))}
@@ -956,7 +968,7 @@
           <!-- Account Filter -->
           <div class="flex items-center justify-between">
             <div class="flex flex-wrap gap-1.5">
-              ${[["ALL","전체 계좌"],["TAX","연금·절세"],["INVEST","일반 투자"],["SAVINGS","저축 계좌"]].map(([k,l]) => `<button onclick="state.pfTypeFilter='${k}';render()" class="btn ${state.pfTypeFilter===k?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'} py-1.5 px-3 text-[12.5px]">${l}</button>`).join("")}
+              ${[["ALL","전체 계좌"],["TAX","연금·절세"],["INVEST","일반 투자"],["SAVINGS","저축 계좌"]].map(([k,l]) => `<button onclick="state.pfTypeFilter='${k}';saveUiState();render()" class="btn ${state.pfTypeFilter===k?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'} py-1.5 px-3 text-[12.5px]">${l}</button>`).join("")}
             </div>
             <span class="text-[12.5px] text-[#8B95A1]">${visibleAccs.length}개 계좌</span>
           </div>
@@ -1182,7 +1194,7 @@
         <div class="space-y-4">
           <div class="flex gap-1.5 flex-wrap">
             ${subs.map(([id, lbl]) => `
-              <button onclick="state.settingsTab='${id}';render()" class="btn ${state.settingsTab===id?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'}">${lbl}</button>
+              <button onclick="state.settingsTab='${id}';saveUiState();render()" class="btn ${state.settingsTab===id?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'}">${lbl}</button>
             `).join("")}
           </div>
           <div class="card p-5 overflow-x-auto">${body}</div>
@@ -1193,7 +1205,7 @@
     // ---------- Modal Helpers ----------
     function showModal(html) {
       document.getElementById("modalRoot").innerHTML = `
-        <div onclick="if(event.target===this)closeModal()" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+        <div class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <div class="card w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-2xl">${html}</div>
         </div>
       `;
@@ -1210,9 +1222,9 @@
       } catch (err) { toast(err.message, true); }
     }
     function logout() { saveSession(null); render(); }
-    function switchTab(t) { state.tab = t; render(); }
-    function changeMonth(d) { state.month = shiftYm(state.month, d); refreshAll(); }
-    function openAllowance(bt) { state.txFilterBudget = bt; state.txFilterType = "지출"; state.tab = "tx"; render(); }
+    function switchTab(t) { state.tab = t; saveUiState(); render(); }
+    function changeMonth(d) { state.month = shiftYm(state.month, d); saveUiState(); refreshAll(); }
+    function openAllowance(bt) { state.txFilterBudget = bt; state.txFilterType = "지출"; state.tab = "tx"; saveUiState(); render(); }
 
     async function toggleFixed(id, paid) {
       try {
