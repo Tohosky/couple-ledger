@@ -1,8 +1,8 @@
 {
-    "versionCode":  13,
-    "versionName":  "2.8.1",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.8.1/couple-ledger-release.apk",
-    "notes":  "• 고정지출 자동매칭 \u0027키워드@금액\u0027 지원 (예: 비바리퍼블리카@5900 → 토스프라임만 정확 매칭, 오차 허용은 @금액~오차)\n• 이미 완료된 달의 고정지출 중복 자동매칭 방지\n• 거래 수정에서 고정지출을 처음 연결하면 키워드(가맹점@금액) 자동 학습",
+    "versionCode":  14,
+    "versionName":  "2.8.2",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.8.2/couple-ledger-release.apk",
+    "notes":  "• 짧은 영문 키워드 경계 검사 추가 (KT가 SKT를 오인식하던 문제 해결)\n• 고정지출 자동매칭 시 \u0027금액 일치 \u003e 긴 키워드\u0027 우선순위로 매칭 정확도 향상",
     "force":  false,
-    "updatedAt":  "2026-12-23T23:53:50.4004294Z"
+    "updatedAt":  "2026-12-24T00:00:19.0835348Z"
 }
