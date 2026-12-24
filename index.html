@@ -748,7 +748,7 @@
         </div>
       `;
     }
-    function renderMiniBars(items, barColor, labelKey, valKey, emptyMsg) {
+    function renderMiniBars(items, barColor, labelKey, valKey, emptyMsg, onBarClickFn = "") {
       if (!items.length) return `<div class="text-[12.5px] text-[#8B95A1] py-8 text-center">${emptyMsg}</div>`;
       const maxV = Math.max(...items.map(i => Number(i[valKey] || 0)), 1000);
       return `
@@ -756,12 +756,14 @@
           ${items.map(i => {
             const v = Number(i[valKey] || 0);
             const hPct = Math.max(4, Math.round(v * 100 / maxV));
-            const mLbl = String(i[labelKey]).slice(5) + "월";
+            const rawLbl = String(i[labelKey]);
+            const mNum = Number(rawLbl.slice(5));
+            const clickAttr = onBarClickFn ? `onclick="${onBarClickFn}('${rawLbl.slice(5,7)}')" class="flex-1 flex flex-col items-center gap-1 h-full justify-end cursor-pointer hover:opacity-80"` : `class="flex-1 flex flex-col items-center gap-1 h-full justify-end"`;
             return `
-              <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+              <div ${clickAttr}>
                 <span class="text-[10.5px] font-semibold tnum text-[#4E5968]">${v > 0 ? shortWon(v) : ""}</span>
                 <div class="w-full max-w-[30px] rounded-t-md" style="height:${hPct}%;background:${v>0?barColor:'#EEF1F5'}"></div>
-                <span class="text-[11px] text-[#8B95A1]">${Number(mLbl.replace("월",""))}월</span>
+                <span class="text-[11px] ${onBarClickFn?'text-[#3182F6] font-semibold':'text-[#8B95A1]'}">${mNum}월</span>
               </div>
             `;
           }).join("")}
@@ -925,6 +927,7 @@
               </div>
             </div>
             <div class="flex flex-wrap gap-2">
+              <button onclick="openSimulatorModal()" class="btn bg-[#F3F5F7] text-[#191F28]">🔮 수익 시뮬레이터</button>
               <button onclick="refreshQuotes()" class="btn btn-soft">${state.pfRefreshing ? "시세 갱신중…" : "↻ 실시간 시세 갱신"}</button>
               <button onclick="openSavingsModal()" class="btn btn-primary py-2.5 px-4">+ 계좌 추가</button>
             </div>
@@ -946,11 +949,11 @@
               ${renderMiniBars(snapSeries, "#3182F6", "month", "eval", "시세 갱신 시 월별 추이가 쌓입니다")}
             </div>
             <div class="card p-5 space-y-2">
-              <div class="flex justify-between items-center">
-                <h3 class="font-bold text-[14.5px]">월별 배당 · 분배금 ${hasAutoSched ? `<span class="text-[11px] text-[#8B95A1] font-normal">배당락 기준</span>` : ""}</h3>
+              <div class="flex justify-between items-center cursor-pointer" onclick="openDivMonthModal('${state.month.slice(5,7)}')">
+                <h3 class="font-bold text-[14.5px]">월별 배당 · 분배금 ${hasAutoSched ? `<span class="text-[11px] text-[#8B95A1] font-normal">상세 ›</span>` : ""}</h3>
                 <span class="text-[12px] text-[#00A36C] font-bold tnum">연 ${shortWon(divDisplayTotal)}</span>
               </div>
-              ${renderMiniBars(divSeries, "#00B87C", "month", "amt", "시세 갱신 시 배당 일정이 자동 표시됩니다")}
+              ${renderMiniBars(divSeries, "#00B87C", "month", "amt", "시세 갱신 시 배당 일정이 자동 표시됩니다", "openDivMonthModal")}
             </div>
           </div>
 
@@ -2025,6 +2028,127 @@
         toast(`반영 완료! (신규 ${added} · 갱신 ${updated})`);
         await refreshAll();
       } catch (e) { toast(e.message, true); }
+    }
+
+    function openDivMonthModal(mmStr) {
+      const mm = String(mmStr || state.month.slice(5, 7)).padStart(2, "0");
+      const schedMap = Object.fromEntries((state.data.divSchedules || []).map(ds => [ds.symbol_key, ds]));
+      const accMap = Object.fromEntries(state.data.savings.map(a => [a.id, a]));
+      const divTax = (accType, market) => TAX_ADV_TYPES.includes(accType) ? 0 : (market === "US" ? 0.15 : 0.154);
+
+      const details = [];
+      for (const h of state.data.holdings) {
+        const ds = schedMap[`${h.market}:${String(h.ticker).toUpperCase()}`];
+        if (!ds || !Array.isArray(ds.events_json)) continue;
+        const acc = accMap[h.account_id];
+        const taxR = divTax(acc?.account_type || "", h.market);
+        const fx = h.currency === "USD" ? state.data.fxRate : 1;
+        const qty = Number(h.quantity || 0);
+        for (const ev of ds.events_json) {
+          if (String(ev.month || "").slice(5, 7) !== mm) continue;
+          const perSh = Number(ev.amount || 0);
+          const krw = Math.round(qty * perSh * fx * (1 - taxR));
+          if (krw <= 0) continue;
+          details.push({
+            exDate: ev.exDate || "",
+            name: h.name,
+            ticker: h.ticker,
+            market: h.market,
+            currency: h.currency,
+            accName: acc?.name || "",
+            qty,
+            perSh,
+            taxLabel: taxR === 0 ? "비과세/이연" : `세후(${(taxR*100).toFixed(taxR===0.15?0:1)}%)`,
+            krw
+          });
+        }
+      }
+      details.sort((a, b) => a.exDate.localeCompare(b.exDate));
+      const sumKrw = details.reduce((s, x) => s + x.krw, 0);
+      const months = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0"));
+
+      showModal(`
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="text-lg font-bold">${Number(mm)}월 배당 · 분배금 상세</h3>
+          <button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button>
+        </div>
+        <div class="flex flex-wrap gap-1 mb-3">
+          ${months.map(m => `<button onclick="openDivMonthModal('${m}')" class="badge px-2.5 py-1 cursor-pointer ${m===mm?'bg-[#00B87C] text-white':'bg-[#F3F5F7] text-[#4E5968]'}">${Number(m)}월</button>`).join("")}
+        </div>
+        <div class="bg-[#E6F8F2] text-[#065F46] rounded-xl px-4 py-2.5 flex justify-between items-center mb-3 text-[13.5px]">
+          <span class="font-semibold">배당락 기준 세후 예상 합계</span>
+          <strong class="text-[16px] tnum">+${won(sumKrw)}</strong>
+        </div>
+        <div class="divide-y divide-[#F4F6F8] max-h-72 overflow-y-auto">
+          ${details.map(d => `
+            <div class="py-2.5 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="font-semibold text-[13.5px] truncate">${esc(d.name)} <span class="text-[11px] text-[#8B95A1] font-normal">${esc(d.accName)}</span></div>
+                <div class="text-[11.5px] text-[#6B7684] tnum">배당락 ${esc(d.exDate)} · ${d.qty}주 × ${d.currency==="USD"?"$":""}${d.perSh} · ${d.taxLabel}</div>
+              </div>
+              <div class="font-bold text-[#00A36C] tnum shrink-0">+${won(d.krw)}</div>
+            </div>
+          `).join("") || `<div class="text-center text-[#8B95A1] py-8 text-[13px]">${Number(mm)}월에 예정된 배당락 종목이 없습니다.</div>`}
+        </div>
+        <div class="text-[11px] text-[#8B95A1] mt-3">* 실제 입금은 배당락일 이후 보통 2~7영업일(국내 ETF는 익월 초) 뒤에 이뤄지며, 최근 1년 배당락 이력을 바탕으로 산출한 추정치입니다.</div>
+      `);
+    }
+
+    function openSimulatorModal() {
+      const cf = computeCashFlow();
+      const baseAsset = state.data.savings.reduce((a, s) => a + effAccVal(s), 0);
+      const defMonthly = cf.free > 0 ? cf.free : 1000000;
+      window._simMonthly = defMonthly;
+      renderSimModalBody(baseAsset, cf.free > 0);
+    }
+    function calcStratFv(current, monthly, years, buckets) {
+      const fvOf = (pv, pmt, rAnn, tax) => {
+        const r = (rAnn / 100) / 12, n = years * 12;
+        const factor = Math.pow(1 + r, n);
+        const fvPre = r === 0 ? pv + pmt * n : pv * factor + pmt * ((factor - 1) / r);
+        const prin = pv + pmt * n;
+        const gain = Math.max(0, fvPre - prin);
+        return Math.round(fvPre - gain * (tax / 100));
+      };
+      const base = fvOf(current, 0, 5.0, 10.0);
+      const add = buckets.reduce((s, [w, r, t]) => s + fvOf(0, Math.round(monthly * w), r, t), 0);
+      return base + add;
+    }
+    function renderSimModalBody(baseAsset, isRealFree) {
+      const monthly = Number(window._simMonthly) || 1000000;
+      const plans = [
+        ["안정형", "원금 보호", "파킹 20% + 예·적금 80%", [[0.2,2.8,15.4],[0.8,3.3,15.4]], 0],
+        ["균형형", "절세 추천", "연금·IRP 30% + ISA 50% + 예·적금 20%", [[0.3,6.5,0],[0.5,6.5,5],[0.2,3.3,15.4]], Math.round(Math.min(monthly*0.3*12, 18000000)*0.132)],
+        ["성장형", "장기 복리", "연금·IRP 30% + ISA 40% + 일반 ETF 30%", [[0.3,6.5,0],[0.4,6.5,5],[0.3,7.5,15.4]], Math.round(Math.min(monthly*0.3*12, 18000000)*0.132)]
+      ];
+      showModal(`
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="text-lg font-bold">🔮 전략별 세후 수익 시뮬레이터</h3>
+          <button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button>
+        </div>
+        <div class="bg-[#F3F5F7] rounded-xl p-3 mb-4 space-y-2">
+          <div class="flex justify-between text-[12.5px]"><span>현재 총 자산</span><strong class="tnum">${won(baseAsset)}</strong></div>
+          <div class="flex items-center justify-between gap-2 text-[12.5px]">
+            <span>월 추가 투자액 ${isRealFree?"(자유잔액)":"(예시)"}</span>
+            <input id="simMonInp" value="${monthly}" onchange="window._simMonthly=parseWon(this.value)||1000000;renderSimModalBody(${baseAsset},${isRealFree})" class="inp w-36 text-right tnum py-1" />
+          </div>
+        </div>
+        <div class="space-y-3">
+          ${plans.map(([title, tag, desc, buckets, taxCr]) => `
+            <div class="border border-[#ECEFF2] rounded-xl p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2"><strong class="text-[15px]">${title}</strong><span class="badge ${title==='균형형'?'bg-[#E6F8F2] text-[#00A36C]':'bg-[#F3F5F7] text-[#6B7684]'}">${tag}</span></div>
+                ${taxCr > 0 ? `<span class="text-[11.5px] font-semibold text-[#00A36C]">연 세액공제 약 ${shortWon(taxCr)}</span>` : ""}
+              </div>
+              <div class="text-[12px] text-[#6B7684]">${desc}</div>
+              <div class="grid grid-cols-3 gap-2 pt-1 text-center">
+                ${[3,5,10].map(yr => `<div class="bg-[#FAFBFD] rounded-lg py-2"><div class="text-[11px] text-[#8B95A1]">${yr}년 후</div><div class="font-bold text-[13.5px] tnum">${shortWon(calcStratFv(baseAsset, monthly, yr, buckets))}</div></div>`).join("")}
+              </div>
+            </div>
+          `).join("")}
+        </div>
+        <div class="text-[11px] text-[#8B95A1] mt-3">* 가정 수익률: 파킹 2.8% / 예적금 3.3% / ISA·연금 6.5% / 일반 ETF 7.5% (참고용 추정치)</div>
+      `);
     }
 
     function openDividendModal(defaultAccId = null) {
