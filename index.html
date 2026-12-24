@@ -815,7 +815,12 @@
       const penW = state.data.savings.filter(s => (s.account_type === "연금저축" || s.account_type === "IRP") && s.owner === "아내").reduce((a, s) => a + effAnnualDep(s, yrByAcc, selYear), 0);
 
       const allAccs = state.data.savings;
-      const visibleAccs = allAccs.filter(s => state.pfTypeFilter === "ALL" || (state.pfTypeFilter === "INVEST" ? isInvestType(s.account_type) : !isInvestType(s.account_type)));
+      const visibleAccs = allAccs.filter(s => {
+        if (state.pfTypeFilter === "ALL") return true;
+        if (state.pfTypeFilter === "TAX") return TAX_ADV_TYPES.includes(s.account_type);
+        if (state.pfTypeFilter === "INVEST") return INVEST_ONLY_TYPES.includes(s.account_type) || s.account_type === "일반ETF";
+        return SAVINGS_ONLY_TYPES.includes(s.account_type);
+      });
       const totalEval = allAccs.reduce((a, s) => a + effAccVal(s), 0);
       const totalHoldEval = state.data.holdings.reduce((a, h) => a + holdEvalKrw(h), 0);
       const totalHoldInv = state.data.holdings.reduce((a, h) => a + holdInvKrw(h), 0);
@@ -919,8 +924,8 @@
 
           <!-- Account Filter -->
           <div class="flex items-center justify-between">
-            <div class="flex gap-1.5">
-              ${[["ALL","전체 계좌"],["INVEST","투자 계좌"],["SAVINGS","저축 계좌"]].map(([k,l]) => `<button onclick="state.pfTypeFilter='${k}';render()" class="btn ${state.pfTypeFilter===k?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'} py-1.5 px-3 text-[12.5px]">${l}</button>`).join("")}
+            <div class="flex flex-wrap gap-1.5">
+              ${[["ALL","전체 계좌"],["TAX","연금·절세"],["INVEST","일반 투자"],["SAVINGS","저축 계좌"]].map(([k,l]) => `<button onclick="state.pfTypeFilter='${k}';render()" class="btn ${state.pfTypeFilter===k?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'} py-1.5 px-3 text-[12.5px]">${l}</button>`).join("")}
             </div>
             <span class="text-[12.5px] text-[#8B95A1]">${visibleAccs.length}개 계좌</span>
           </div>
@@ -1412,7 +1417,7 @@
           <div>
             <label class="text-[12px] font-semibold text-[#6B7684]">계좌 성격</label>
             <div class="grid grid-cols-3 gap-1.5 mt-1 bg-[#F3F5F7] p-1 rounded-xl">
-              ${[["savings","저축"],["tax","절세 투자"],["invest","일반 투자"]].map(([k,l]) => `
+              ${[["savings","저축"],["tax","연금·절세"],["invest","일반 투자"]].map(([k,l]) => `
                 <button type="button" data-sv-cat="${k}" onclick="setSvModalCat('${k}')" ${locked?"disabled":""} class="py-2 rounded-lg text-[12.5px] font-semibold transition ${initCat===k?'bg-white text-[#3182F6] shadow-sm':'text-[#6B7684]'}">${l}</button>
               `).join("")}
             </div>
