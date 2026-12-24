@@ -224,6 +224,7 @@
           if (!res.ok) { saveSession(null); throw new Error("UNAUTHORIZED"); }
           const j = await res.json();
           const role = j.user?.app_metadata?.couple_role || state.session.role;
+          if (!state.session) throw new Error("UNAUTHORIZED");
           saveSession({
             ...state.session,
             accessToken: j.access_token,
@@ -1450,6 +1451,16 @@
       document.getElementById("txFixedWrap").style.display = t === "지출" ? "" : "none";
       document.getElementById("txSavWrap").style.display = t === "저축" ? "" : "none";
       document.getElementById("txCatWrap").style.display = (t === "지출" || t === "수입") ? "" : "none";
+      const catEl = document.getElementById("txCat");
+      if (catEl && !catEl.disabled) {
+        const incList = incomeCats();
+        const expList = [...new Set([...jointCats(), "고정지출"])];
+        if (t === "수입" && !incList.includes(catEl.value)) {
+          catEl.value = incList.includes("급여") ? "급여" : incList[0];
+        } else if (t === "지출" && !expList.includes(catEl.value)) {
+          catEl.value = expList.includes("장보기·생필품") ? "장보기·생필품" : expList[0];
+        }
+      }
     }
     function matchesKeywordBoundary(rawHay, compactHay, kwRawLower) {
       const kw = String(kwRawLower || "").replace(/\s+/g, "");
@@ -1519,7 +1530,7 @@
       const memo = document.getElementById("txMemo").value.trim();
       let linkedFixed = txType === "지출" ? (document.getElementById("txFixed").value || null) : null;
       const linkedSav = txType === "저축" ? (document.getElementById("txSav").value || null) : null;
-      if (!id && txType === "지출" && !linkedFixed) {
+      if (!id && txType === "지출" && !linkedFixed && amt > 0) {
         const doneIds = new Set(state.data.fixedLogs.filter(l => l.month === month).map(l => l.fixed_id));
         const autoFid = findMatchingFixedIdWeb(`${merch} ${memo} ${method}`, Math.abs(amt), doneIds);
         if (autoFid) linkedFixed = autoFid;
@@ -1527,7 +1538,6 @@
       const payload = {
         occurred_at: `${dateStr}T12:00:00+09:00`,
         month,
-        member_role: state.session.role,
         budget_type: budgetType,
         tx_type: txType,
         payment_method: method,
@@ -1539,6 +1549,7 @@
         linked_fixed_id: linkedFixed,
         linked_savings_id: linkedSav
       };
+      if (!id) payload.member_role = state.session.role;
       try {
         if (id) {
           const oldTx = state.data.allTx.find(x => x.id === id);
@@ -1613,12 +1624,13 @@
       if (!confirm(`'${merch}' (${won(amt)}) 거래를 삭제할까요?`)) return;
       try {
         const oldTx = state.data.allTx.find(x => x.id === id);
+        // Delete transaction FIRST so RLS/network failure never corrupts balances or fixed logs
+        await rest(`transactions?id=eq.${encodeURIComponent(id)}`, "DELETE");
+        await rest(`fixed_expense_logs?tx_id=eq.${encodeURIComponent(id)}`, "DELETE").catch(() => {});
         if (oldTx?.tx_type === "저축" && oldTx.linked_savings_id) {
           const sa = state.data.savings.find(x => x.id === oldTx.linked_savings_id);
           if (sa) await rest(`savings_accounts?id=eq.${encodeURIComponent(oldTx.linked_savings_id)}`, "PATCH", { current_value: Math.max(0, Number(sa.current_value) - Number(oldTx.amount || 0)) }).catch(() => {});
         }
-        await rest(`fixed_expense_logs?tx_id=eq.${encodeURIComponent(id)}`, "DELETE").catch(() => {});
-        await rest(`transactions?id=eq.${encodeURIComponent(id)}`, "DELETE");
         toast("삭제되었습니다"); await refreshAll();
       } catch (err) { toast(err.message, true); }
     }
@@ -1953,11 +1965,22 @@
           const q = qMap[`${h.market}:${h.ticker.toUpperCase()}`];
           const acc = state.data.savings.find(a => a.id === h.account_id);
           if (q && acc && acc.owner !== other) {
-            const syncedCur = h.market === "US" ? "USD" : (q.currency === "USD" || q.currency === "KRW" ? q.currency : h.currency);
+            const baseCur = h.market === "US" ? "USD" : (h.currency === "USD" ? "USD" : "KRW");
+            const quoteCur = (q.currency === "USD" || q.currency === "KRW") ? q.currency : baseCur;
+            // Never flip an existing holding's currency without converting avg_price (would distort invested/P&L by ~fx!).
+            let effPx = Number(q.price), effPrev = Number(q.prevClose);
+            if (h.market === "CRYPTO" && quoteCur !== baseCur) {
+              if (fx <= 500) continue;
+              const factor = (baseCur === "KRW" && quoteCur === "USD") ? fx : (1 / fx);
+              effPx = effPx * factor;
+              effPrev = effPrev * factor;
+            }
             await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", {
-              last_price: q.price, prev_close: q.prevClose, currency: syncedCur, price_updated_at: nowIso, updated_at: nowIso
+              last_price: effPx, prev_close: effPrev, currency: baseCur, price_updated_at: nowIso, updated_at: nowIso
             });
-            h.currency = syncedCur;
+            h.last_price = effPx;
+            h.prev_close = effPrev;
+            h.currency = baseCur;
             cnt++;
           }
         }
@@ -1969,8 +1992,7 @@
           const cashAllKrw = Number(acc.cash_balance || 0) + Math.round(Number(acc.cash_balance_usd || 0) * fx);
           const principal = accH.reduce((a, h) => a + Math.round(Number(h.quantity) * Number(h.avg_price) * (h.currency === "USD" ? fx : 1)), 0) + cashAllKrw;
           const evalV = accH.length > 0 ? accH.reduce((a, h) => {
-            const q = qMap[`${h.market}:${h.ticker.toUpperCase()}`];
-            const px = q ? Number(q.price) : holdDispPrice(h);
+            const px = holdDispPrice(h);
             return a + Math.round(Number(h.quantity) * px * (h.currency === "USD" ? fx : 1));
           }, 0) + cashAllKrw : Number(acc.current_value || 0);
           const divSum = state.data.dividends.filter(d => d.account_id === acc.id && d.month === curYm).reduce((a, d) => a + Number(d.amount_krw || 0), 0);
@@ -2054,7 +2076,7 @@
       await lookupHolding();
     }
     async function lookupHolding() {
-      const tk = document.getElementById("hdTk").value.trim().toUpperCase();
+      const tk = normTicker(document.getElementById("hdTk").value);
       const mk = document.getElementById("hdMkt").value;
       if (!tk) return;
       try {
@@ -2062,11 +2084,25 @@
         const q = j?.quotes?.[0];
         if (!q || !q.ok) return toast("종목을 찾지 못했습니다.", true);
         document.getElementById("hdName").value = q.name;
+        const avgEl = document.getElementById("hdAvg");
+        const hasAvg = avgEl && avgEl.value.trim() !== "";
+        const qCur = (q.currency === "USD" || q.currency === "KRW") ? q.currency : (mk === "US" ? "USD" : "KRW");
+        if (mk === "CRYPTO") {
+          const baseCur = window._hdCur === "USD" ? "USD" : "KRW";
+          if (hasAvg && qCur !== baseCur && state.data.fxRate > 500) {
+            const factor = (baseCur === "KRW" && qCur === "USD") ? state.data.fxRate : (1 / state.data.fxRate);
+            const conv = Number(q.price) * factor;
+            document.getElementById("hdLast").value = conv;
+            toast(`${q.name}: ${baseCur === "USD" ? "$"+conv.toFixed(2) : won(Math.round(conv))} (${baseCur} 환산)`);
+            return;
+          }
+          window._hdCur = qCur;
+        } else {
+          window._hdCur = mk === "US" ? "USD" : "KRW";
+        }
         document.getElementById("hdLast").value = q.price;
-        if (mk === "CRYPTO" && (q.currency === "USD" || q.currency === "KRW")) window._hdCur = q.currency;
-        else window._hdCur = mk === "US" ? "USD" : "KRW";
-        if (!document.getElementById("hdAvg").value) document.getElementById("hdAvg").value = q.price;
-        toast(`${q.name}: ${q.currency === "USD" ? "$"+q.price : won(q.price)}`);
+        if (!hasAvg && avgEl) avgEl.value = q.price;
+        toast(`${q.name}: ${qCur === "USD" ? "$"+q.price : won(q.price)}`);
       } catch (e) { toast(e.message, true); }
     }
     async function submitHolding(e, id) {
@@ -2210,7 +2246,7 @@
                   <tr class="${badKr && r.checked ? "bg-[#FFEBEE]/50" : ""}">
                     <td><input type="checkbox" ${r.checked?"checked":""} onchange="window._ssRows[${i}].checked=this.checked;renderSsPreview()" class="accent-[#3182F6]" /></td>
                     <td><select onchange="window._ssRows[${i}].market=this.value;window._ssRows[${i}].currency=this.value==='US'?'USD':'KRW';renderSsPreview()" class="border rounded px-1 py-0.5"><option value="KR" ${r.market==='KR'?'selected':''}>KR</option><option value="US" ${r.market==='US'?'selected':''}>US</option><option value="CRYPTO" ${r.market==='CRYPTO'?'selected':''}>코인</option></select></td>
-                    <td><input value="${esc(r.ticker)}" placeholder="${r.market==='KR'?'6자리코드':''}" oninput="window._ssRows[${i}].ticker=this.value.toUpperCase()" class="border ${badKr?'border-[#F04452]':'border-[#DCE1E6]'} rounded px-1.5 py-0.5 w-20" /></td>
+                    <td><input value="${esc(r.ticker)}" placeholder="${r.market==='KR'?'6자리코드':''}" oninput="window._ssRows[${i}].ticker=this.value.toUpperCase();this.classList.toggle('border-[#F04452]',window._ssRows[${i}].market==='KR'&&!isValidKrTicker(this.value));this.classList.toggle('border-[#DCE1E6]',!(window._ssRows[${i}].market==='KR'&&!isValidKrTicker(this.value)))" class="border ${badKr?'border-[#F04452]':'border-[#DCE1E6]'} rounded px-1.5 py-0.5 w-20" /></td>
                     <td><input value="${esc(r.name)}" oninput="window._ssRows[${i}].name=this.value" class="border rounded px-1.5 py-0.5 w-28" /></td>
                     <td><input type="number" step="any" value="${r.quantity}" oninput="window._ssRows[${i}].quantity=Number(this.value)" class="border rounded px-1.5 py-0.5 w-16 text-right tnum" /></td>
                     <td><input type="number" step="any" value="${r.avg_price}" oninput="window._ssRows[${i}].avg_price=Number(this.value)" class="border rounded px-1.5 py-0.5 w-20 text-right tnum" /></td>
@@ -2274,11 +2310,20 @@
     function openDivMonthModal(mmStr) {
       const mm = String(mmStr || state.month.slice(5, 7)).padStart(2, "0");
       const schedMap = Object.fromEntries((state.data.divSchedules || []).map(ds => [ds.symbol_key, ds]));
-      const accMap = Object.fromEntries(state.data.savings.map(a => [a.id, a]));
+      const visAccs = state.data.savings
+        .filter(s => state.pfOwnerFilter === "ALL" || s.owner === state.pfOwnerFilter)
+        .filter(s => {
+          if (state.pfTypeFilter === "ALL") return true;
+          if (state.pfTypeFilter === "TAX") return TAX_ADV_TYPES.includes(s.account_type);
+          if (state.pfTypeFilter === "INVEST") return INVEST_ONLY_TYPES.includes(s.account_type) || s.account_type === "일반ETF";
+          return SAVINGS_ONLY_TYPES.includes(s.account_type);
+        });
+      const accMap = Object.fromEntries(visAccs.map(a => [a.id, a]));
+      const visHoldings = state.data.holdings.filter(h => !!accMap[h.account_id]);
       const divTax = (accType, market) => TAX_ADV_TYPES.includes(accType) ? 0 : (market === "US" ? 0.15 : 0.154);
 
       const details = [];
-      for (const h of state.data.holdings) {
+      for (const h of visHoldings) {
         const ds = schedMap[`${h.market}:${String(h.ticker).toUpperCase()}`];
         if (!ds || !Array.isArray(ds.events_json)) continue;
         const acc = accMap[h.account_id];
@@ -2441,7 +2486,8 @@
               <select id="inAcc_${esc(n.id)}" class="inp py-1.5 text-[12.5px]">${accs.map(a=>`<option value="${esc(a.id)}" ${n.matched_account_id===a.id?'selected':''}>${esc(a.name)}</option>`).join("")}</select>
               ${n.event_type === "분배금"
                 ? `<div><label class="text-[11px] text-[#6B7684]">수령액 (${esc(n.currency)})</label><input id="inAmt_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.amount_native || 0)}" /></div>`
-                : `<div class="grid grid-cols-2 gap-2">
+                : `${n.event_type === "매수" && !n.matched_holding_id ? `<div><label class="text-[11px] text-[#6B7684]">신규 종목코드/티커 ${n.currency === "USD" ? "(미국 티커)" : "(KRX 6자리 코드 필수)"}</label><input id="inTk_${esc(n.id)}" class="inp py-1" value="${esc(normTicker(n.ticker_or_name))}" placeholder="${n.currency === "USD" ? "예: TLT" : "예: 0091C0"}" /></div>` : ""}
+                   <div class="grid grid-cols-2 gap-2">
                     <div><label class="text-[11px] text-[#6B7684]">수량</label><input id="inQty_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.quantity || 0)}" /></div>
                     <div><label class="text-[11px] text-[#6B7684]">단가 (${esc(n.currency)})</label><input id="inPx_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.unit_price || 0)}" /></div>
                   </div>`}
@@ -2484,14 +2530,23 @@
               await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", { quantity: Math.max(0, Number(h.quantity) - q), updated_at: new Date().toISOString() });
             }
           } else if (n.event_type === "매수") {
+            const isUs = n.currency === "USD";
+            const rawTk = document.getElementById(`inTk_${id}`)?.value ?? n.ticker_or_name;
+            const normTk = normTicker(rawTk);
+            if (!isUs && !isValidKrTicker(normTk)) {
+              return toast("신규 국내 종목코드는 6자리 KRX 코드여야 합니다. (예: 005930, 0091C0)", true);
+            }
+            if (!normTk) return toast("종목코드/티커를 입력해 주세요.", true);
             await rest("portfolio_holdings", "POST", {
-              id: uid("HD"), account_id: accId, ticker: String(n.ticker_or_name).toUpperCase().slice(0, 12),
-              market: n.currency === "USD" ? "US" : "KR", name: n.ticker_or_name, currency: n.currency,
+              id: uid("HD"), account_id: accId, ticker: isUs ? normTk.slice(0, 12) : normTk,
+              market: isUs ? "US" : "KR", name: n.ticker_or_name, currency: n.currency,
               quantity: q, avg_price: p, updated_at: new Date().toISOString()
             });
           }
         }
-        await rest(`investment_notifications?id=eq.${encodeURIComponent(id)}`, "PATCH", { status: "반영", matched_account_id: accId });
+        const notifPatch = { status: "반영", matched_account_id: accId };
+        if (n.matched_holding_id) notifPatch.matched_holding_id = n.matched_holding_id;
+        await rest(`investment_notifications?id=eq.${encodeURIComponent(id)}`, "PATCH", notifPatch);
         closeModal(); toast(`'${n.ticker_or_name}' ${n.event_type} 반영 완료!`); await refreshAll();
       } catch (err) { toast(err.message, true); }
     }
