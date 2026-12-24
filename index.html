@@ -68,6 +68,15 @@
     const dRole = r => r === "남편" ? "희찬" : r === "아내" ? "지혜" : (r || "");
     const dBudget = b => b === "남편용돈" ? "희찬 용돈" : b === "아내용돈" ? "지혜 용돈" : (b || "");
     const dBudgetShort = b => b === "남편용돈" ? "희찬" : b === "아내용돈" ? "지혜" : (b || "");
+    const inferFixedCat = (name, kw = "") => {
+      const hay = `${name || ""} ${kw || ""}`.toLowerCase();
+      if (/보험|화재|해상|손해|생명|라이프|실손|세금|국세|지방세|자동차세|재산세/.test(hay)) return "보험·세금";
+      if (/관리비|월세|전세|대출|이자|전기|가스|수도|한전|주거|공과금|난방/.test(hay)) return "주거·공과금";
+      if (/통신|skt|(?<![a-z])kt(?![a-z])|lg유플러스|넷플릭스|유튜브|티빙|디즈니|배민클럽|토스프라임|구독|ott|팬딩|멤버십|인터넷|휴대폰/.test(hay)) return "통신·구독";
+      if (/헬스|병원|의원|치과|약국|필라테스|pt/.test(hay)) return "의료·건강";
+      if (/주유|하이패스|자동차|주차|교통|버스|지하철/.test(hay)) return "교통·차량";
+      return "여행·취미·기타";
+    };
     const otherRole = r => r === "남편" ? "아내" : "남편";
     const otherAllow = r => r === "남편" ? "아내용돈" : "남편용돈";
     const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
@@ -282,11 +291,13 @@
       }
       const totalSaving = mTx.filter(t => t.tx_type === "저축").reduce((s, t) => s + Number(t.amount), 0);
       const jointVar = mTx.filter(t => t.tx_type === "지출" && t.budget_type === "공동" && !t.linked_fixed_id).reduce((s, t) => s + Number(t.amount), 0);
-      const hcSpent = mTx.filter(t => t.tx_type === "지출" && t.budget_type === "남편용돈").reduce((s, t) => s + Number(t.amount), 0);
-      const jhSpent = mTx.filter(t => t.tx_type === "지출" && t.budget_type === "아내용돈").reduce((s, t) => s + Number(t.amount), 0);
+      const hcSpent = mTx.filter(t => t.tx_type === "지출" && t.budget_type === "남편용돈" && !t.linked_fixed_id).reduce((s, t) => s + Number(t.amount), 0);
+      const jhSpent = mTx.filter(t => t.tx_type === "지출" && t.budget_type === "아내용돈" && !t.linked_fixed_id).reduce((s, t) => s + Number(t.amount), 0);
+      const hcAll = mTx.filter(t => t.tx_type === "지출" && t.budget_type === "남편용돈").reduce((s, t) => s + Number(t.amount), 0);
+      const jhAll = mTx.filter(t => t.tx_type === "지출" && t.budget_type === "아내용돈").reduce((s, t) => s + Number(t.amount), 0);
       const free = totalInc - fixedEff - jointVar - hcSpent - jhSpent - totalSaving;
       const saveRate = totalInc > 0 ? ((totalSaving * 100) / totalInc).toFixed(1) : "0.0";
-      return { mTx, totalInc, fixedEff, fixedPaid, fixedDone, totalSaving, jointVar, hcSpent, jhSpent, free, saveRate, linkedMap, paidIds };
+      return { mTx, totalInc, fixedEff, fixedPaid, fixedDone, totalSaving, jointVar, hcSpent, jhSpent, hcAll, jhAll, free, saveRate, linkedMap, paidIds };
     }
 
     // ---------- Rendering ----------
@@ -367,17 +378,33 @@
       const jhBud = budgets.filter(b => b.budget_type === "아내용돈").reduce((s, b) => s + Number(b.target_amount), 0);
       const prevYm = shiftYm(state.month, -1);
       const prevCat = {};
-      state.data.allTx.filter(t => t.month === prevYm && t.tx_type === "지출" && t.budget_type === "공동" && !t.linked_fixed_id)
+      state.data.allTx.filter(t => t.month === prevYm && t.tx_type === "지출" && t.budget_type === "공동")
         .forEach(t => { prevCat[t.category] = (prevCat[t.category] || 0) + Number(t.amount); });
+      const fixedById = Object.fromEntries(state.data.fixed.map(f => [f.id, f]));
+      const linkedFixedIds = new Set(cf.mTx.filter(t => t.tx_type === "지출" && t.linked_fixed_id).map(t => t.linked_fixed_id));
       const curCat = {};
-      cf.mTx.filter(t => t.tx_type === "지출" && t.budget_type === "공동" && !t.linked_fixed_id)
-        .forEach(t => { curCat[t.category] = (curCat[t.category] || 0) + Number(t.amount); });
+      const planCat = {};
+      cf.mTx.filter(t => t.tx_type === "지출" && t.budget_type === "공동").forEach(t => {
+        let cat = t.category;
+        if (cat === "고정지출" && t.linked_fixed_id && fixedById[t.linked_fixed_id]) {
+          cat = inferFixedCat(fixedById[t.linked_fixed_id].name, fixedById[t.linked_fixed_id].match_keywords);
+        }
+        curCat[cat] = (curCat[cat] || 0) + Number(t.amount);
+      });
+      state.data.fixed.filter(f => f.budget_type === "공동" && !/^\[(수입|이체)\]/.test(f.name)).forEach(f => {
+        if (!linkedFixedIds.has(f.id)) {
+          const cat = inferFixedCat(f.name, f.match_keywords);
+          if (cf.paidIds.has(f.id)) curCat[cat] = (curCat[cat] || 0) + Number(f.amount);
+          else planCat[cat] = (planCat[cat] || 0) + Number(f.amount);
+        }
+      });
       const denom = Math.max(cf.totalInc, cf.fixedEff + cf.jointVar + cf.hcSpent + cf.jhSpent + cf.totalSaving, 1);
       const catRows = jointCats().map(cat => {
-        const sp = curCat[cat] || 0;
+        const sp = (curCat[cat] || 0) + (planCat[cat] || 0);
+        const plan = planCat[cat] || 0;
         const tgt = Number(budgets.find(b => b.budget_type === "공동" && b.category === cat)?.target_amount || 0);
         const pv = prevCat[cat] || 0;
-        return { cat, sp, tgt, pv };
+        return { cat, sp, plan, tgt, pv };
       }).filter(r => r.sp > 0 || r.tgt > 0).sort((a, b) => b.sp - a.sp);
 
       return `
@@ -408,18 +435,18 @@
             <button onclick="openAllowance('남편용돈')" class="card w-full text-left p-5 hover:border-[#7C3AED]/40 transition">
               <div class="flex justify-between text-[13px] text-[#6B7684] font-medium">
                 <span>희찬 용돈</span>
-                <span class="text-[#7C3AED] font-semibold tnum">${hcBud > 0 ? Math.round(cf.hcSpent * 100 / hcBud) + "%" : "사용 내역 ›"}</span>
+                <span class="text-[#7C3AED] font-semibold tnum">${hcBud > 0 ? Math.round(cf.hcAll * 100 / hcBud) + "%" : "사용 내역 ›"}</span>
               </div>
-              <div class="text-2xl font-bold tnum mt-1">${won(hcBud - cf.hcSpent)}</div>
-              <div class="text-[12px] text-[#8B95A1] mt-1 tnum">사용 ${won(cf.hcSpent)}${hcBud > 0 ? ` / 목표 ${won(hcBud)}` : ""}</div>
+              <div class="text-2xl font-bold tnum mt-1">${won(hcBud - cf.hcAll)}</div>
+              <div class="text-[12px] text-[#8B95A1] mt-1 tnum">사용 ${won(cf.hcAll)}${hcBud > 0 ? ` / 목표 ${won(hcBud)}` : ""}</div>
             </button>
             <button onclick="openAllowance('아내용돈')" class="card w-full text-left p-5 hover:border-[#EC4899]/40 transition">
               <div class="flex justify-between text-[13px] text-[#6B7684] font-medium">
                 <span>지혜 용돈</span>
-                <span class="text-[#EC4899] font-semibold tnum">${jhBud > 0 ? Math.round(cf.jhSpent * 100 / jhBud) + "%" : "사용 내역 ›"}</span>
+                <span class="text-[#EC4899] font-semibold tnum">${jhBud > 0 ? Math.round(cf.jhAll * 100 / jhBud) + "%" : "사용 내역 ›"}</span>
               </div>
-              <div class="text-2xl font-bold tnum mt-1">${won(jhBud - cf.jhSpent)}</div>
-              <div class="text-[12px] text-[#8B95A1] mt-1 tnum">사용 ${won(cf.jhSpent)}${jhBud > 0 ? ` / 목표 ${won(jhBud)}` : ""}</div>
+              <div class="text-2xl font-bold tnum mt-1">${won(jhBud - cf.jhAll)}</div>
+              <div class="text-[12px] text-[#8B95A1] mt-1 tnum">사용 ${won(cf.jhAll)}${jhBud > 0 ? ` / 목표 ${won(jhBud)}` : ""}</div>
             </button>
           </div>
         </div>
@@ -427,22 +454,26 @@
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-5">
           <div class="card p-5 space-y-3">
             <div class="flex items-center justify-between">
-              <h2 class="font-bold text-[15.5px]">공동 생활비 (전월 대비)</h2>
-              <button onclick="switchTab('budget')" class="text-[12.5px] font-semibold text-[#3182F6]">목표 설정 ›</button>
+              <h2 class="font-bold text-[15.5px]">공동 생활비 (목표 대비)</h2>
+              <div class="flex items-center gap-2"><span class="text-[12px] text-[#8B95A1]">고정지출 포함</span><button onclick="switchTab('budget')" class="text-[12.5px] font-semibold text-[#3182F6]">목표 설정 ›</button></div>
             </div>
             ${catRows.length === 0 ? `<div class="text-[13px] text-[#8B95A1] py-6 text-center">지출 또는 목표 예산이 등록되면 표시됩니다.</div>` :
               catRows.map(r => {
                 const pct = r.tgt > 0 ? Math.min(100, Math.round(r.sp * 100 / r.tgt)) : 0;
-                const delta = r.pv === 0 ? (r.sp > 0 ? '<span class="text-[#8B95A1]">신규</span>' : '') :
-                  r.sp > r.pv ? `<span class="text-[#F04452]">▲ ${Math.round((r.sp - r.pv) * 100 / r.pv)}%</span>` :
-                  r.sp < r.pv ? `<span class="text-[#00B87C]">▼ ${Math.round((r.pv - r.sp) * 100 / r.pv)}%</span>` : `<span class="text-[#8B95A1]">동일</span>`;
+                const diff = r.tgt > 0 ? r.sp - r.tgt : 0;
+                const tag = r.plan > 0 ? `<span class="badge bg-[#FFF8E6] text-[#D97706] ml-1">예정포함</span>` :
+                  r.pv > 0 && r.sp > 0 ? (r.sp > r.pv ? `<span class="text-[#F04452] text-[11.5px] ml-1">▲ ${Math.round((r.sp - r.pv) * 100 / r.pv)}%</span>` :
+                  r.sp < r.pv ? `<span class="text-[#00B87C] text-[11.5px] ml-1">▼ ${Math.round((r.pv - r.sp) * 100 / r.pv)}%</span>` : `<span class="text-[#8B95A1] text-[11.5px] ml-1">동일</span>`) : "";
                 return `
                   <div class="space-y-1">
                     <div class="flex justify-between text-[13.5px]">
-                      <span class="font-medium">${esc(catIcon(r.cat))} ${esc(r.cat)} <span class="text-[12px] ml-1">${delta}</span></span>
+                      <span class="font-medium">${esc(catIcon(r.cat))} ${esc(r.cat)} ${tag}</span>
                       <span class="tnum"><strong>${shortWon(r.sp)}</strong>${r.tgt > 0 ? ` <span class="text-[#8B95A1] text-[12px]">/ ${shortWon(r.tgt)}</span>` : ""}</span>
                     </div>
-                    ${r.tgt > 0 ? `<div class="h-1.5 rounded-full bg-[#EEF1F5] overflow-hidden"><div class="h-full ${pct > 100 ? 'bg-[#F04452]' : 'bg-[#3182F6]'}" style="width:${pct}%"></div></div>` : ""}
+                    ${r.tgt > 0 ? `
+                      <div class="h-1.5 rounded-full bg-[#EEF1F5] overflow-hidden"><div class="h-full ${pct >= 100 && diff > 0 ? 'bg-[#F04452]' : 'bg-[#3182F6]'}" style="width:${pct}%"></div></div>
+                      <div class="text-[11.5px] font-medium tnum ${diff > 0 ? 'text-[#F04452]' : 'text-[#00A36C]'}">${diff > 0 ? `목표 대비 +${won(diff)} 초과` : `목표 대비 ${won(-diff)} 여유`}</div>
+                    ` : ""}
                   </div>
                 `;
               }).join("")}
