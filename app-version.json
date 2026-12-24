@@ -1,8 +1,8 @@
 {
-    "versionCode":  17,
-    "versionName":  "3.1.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.1.0/couple-ledger-release.apk",
-    "notes":  "• [계좌 중심 1-Depth 개편] 계좌 카드 안에 보유 종목·캡처·종목추가·배당·수정 통합\n• [유형별 동적 계좌 폼] 저축 / 절세 투자 / 일반 투자(일반주식·ETF) 선택에 따라 입력칸 자동 전환, 종목 보유 시 총평가액 자동 합산\n• [종목명 검색] 국내·미국 종목명 검색으로 코드·티커·현재가 자동 입력\n• [잔고 캡처 일괄 등록] 증권사 잔고 캡처 이미지로 종목·수량·평단·예수금 자동 추출 (GEMINI_API_KEY 등록 시 활성화)\n• [저장 후 바로 종목 추가] 투자 계좌 생성 직후 종목 입력 창 자동 연결",
+    "versionCode":  18,
+    "versionName":  "3.1.1",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.1.1/couple-ledger-release.apk",
+    "notes":  "• [계좌 추가 간소화] 새 계좌 추가 창에서 바로 잔고 캡처본 업로드 → 계좌유형·증권사·예수금·보유종목까지 한 번에 자동 채우고 저장!\n• [캡처 속도 개선] flash-lite 고속 모델 + 추론 비활성화 + 타임아웃 적용 (약 2초)",
     "force":  false,
-    "updatedAt":  "2026-12-24T00:59:07.7750361Z"
+    "updatedAt":  "2026-12-24T01:25:24.2999955Z"
 }
