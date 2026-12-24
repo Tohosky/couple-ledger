@@ -964,7 +964,13 @@
           <!-- Hero Total Summary -->
           <div class="card p-6 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div class="text-[13px] text-[#6B7684] font-medium">총 저축 · 투자 자산 (USD/KRW ${Number(state.data.fxRate).toFixed(1)}원 · 저축률 ${cf.saveRate}%)</div>
+              <div class="text-[13px] text-[#6B7684] font-medium">${esc(
+                (() => {
+                  const ownerPrefix = state.pfOwnerFilter === "남편" ? "희찬" : state.pfOwnerFilter === "아내" ? "지혜" : state.pfOwnerFilter === "공용" ? "공용" : "";
+                  const typeLabel = state.pfTypeFilter === "TAX" ? "연금 · 절세 자산" : state.pfTypeFilter === "INVEST" ? "일반 투자 자산" : state.pfTypeFilter === "SAVINGS" ? "저축 자산" : "저축 · 투자 자산";
+                  return ownerPrefix ? `${ownerPrefix} ${typeLabel}` : `부부 총 ${typeLabel}`;
+                })()
+              )} (USD/KRW ${Number(state.data.fxRate).toFixed(1)}원 · 저축률 ${cf.saveRate}%)</div>
               <div class="flex flex-wrap items-baseline gap-3 mt-1">
                 <span class="text-3xl font-bold tnum">${won(totalEval)}</span>
                 ${visibleHoldings.length > 0 ? `<span class="text-[15px] font-bold tnum ${totalPl>=0?'text-[#00A36C]':'text-[#F04452]'}">${totalPl>=0?'+':''}${won(totalPl)} (${totalPl>=0?'+':''}${totalPlPct}%)</span>` : ""}
@@ -1051,7 +1057,7 @@
 
               if (!inv) {
                 return `
-                  <div class="card p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div class="card p-5 flex flex-wrap items-center justify-between gap-4 cursor-pointer hover:bg-[#FAFBFD] transition" data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)">
                     <div>
                       <div class="flex items-center gap-2">
                         <span class="badge bg-[#FFF8E6] text-[#D97706]">${esc(s.account_type)}</span>
@@ -1063,9 +1069,9 @@
                         연 ${Number(s.expected_return || 0)}% · ${Number(s.monthly_deposit) > 0 ? `월 ${shortWon(s.monthly_deposit)}` : "자유납입"}${s.maturity_date ? ` · 만기 ${esc(s.maturity_date)}` : ""}
                       </div>
                     </div>
-                    <div class="flex items-center gap-3">
+                    <div class="flex items-center gap-2">
                       <span class="text-xl font-bold tnum">${won(effVal)}</span>
-                      <button data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)" class="btn btn-soft py-1.5 px-3 text-[12.5px]">${locked ? "보기" : "수정"}</button>
+                      <span class="text-[#B0B8C1] text-lg">›</span>
                     </div>
                   </div>
                 `;
@@ -1074,7 +1080,7 @@
               return `
                 <div class="card overflow-hidden">
                   <div class="p-5 flex flex-wrap items-center justify-between gap-4 bg-[#FAFBFD] border-b border-[#ECEFF2]">
-                    <div>
+                    <div class="cursor-pointer hover:opacity-80 transition min-w-0" data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)" title="클릭하여 계좌 수정">
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="badge ${tax?'bg-[#E6F8F2] text-[#00A36C]':'bg-[#EBF4FF] text-[#3182F6]'}">${esc(accTypeLabel(s.account_type))}</span>
                         <span class="font-bold text-[16.5px]">${esc(s.name)}</span>
@@ -1087,15 +1093,14 @@
                       </div>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
-                      <div class="text-right mr-2">
+                      <div class="text-right mr-2 cursor-pointer" data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)">
                         <div class="text-xl font-bold tnum">${won(effVal)}</div>
                         ${accH.length > 0 ? `<div class="text-[12px] font-semibold tnum ${accPl>=0?'text-[#00A36C]':'text-[#F04452]'}">${accPl>=0?'+':''}${shortWon(accPl)} (${accPl>=0?'+':''}${accPlPct}%)</div>` : ""}
                       </div>
-                      ${locked ? `<button data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)" class="btn btn-gray py-1.5 px-3 text-[12px]">보기</button>` : `
-                        <button data-id="${esc(s.id)}" onclick="openScreenshotModal(this.dataset.id)" class="btn bg-[#EEF2FF] text-[#4F46E5] py-1.5 px-3 text-[12px]">📸 잔고 캡처</button>
-                        <button data-id="${esc(s.id)}" onclick="openHoldingModal(null,this.dataset.id)" class="btn btn-primary py-1.5 px-3 text-[12px]">+ 종목</button>
-                        <button data-id="${esc(s.id)}" onclick="openDividendModal(this.dataset.id)" class="btn bg-[#E6F8F2] text-[#00A36C] py-1.5 px-3 text-[12px]">+ 배당</button>
-                        <button data-id="${esc(s.id)}" onclick="openSavingsModal(this.dataset.id)" class="btn btn-gray py-1.5 px-3 text-[12px]">수정</button>
+                      ${locked ? "" : `
+                        <button data-id="${esc(s.id)}" onclick="openScreenshotModal(this.dataset.id)" class="btn bg-white border border-[#E5E8EB] text-[#4E5968] hover:bg-[#F3F5F7] py-1.5 px-2.5 text-[12px]">캡처</button>
+                        <button data-id="${esc(s.id)}" onclick="openHoldingModal(null,this.dataset.id)" class="btn btn-soft py-1.5 px-2.5 text-[12px]">+ 종목</button>
+                        <button data-id="${esc(s.id)}" onclick="openDividendModal(this.dataset.id)" class="btn bg-white border border-[#E5E8EB] text-[#4E5968] hover:bg-[#F3F5F7] py-1.5 px-2.5 text-[12px]">+ 배당</button>
                       `}
                     </div>
                   </div>
@@ -2402,38 +2407,58 @@
     }
     function renderSimModalBody(baseAsset, isRealFree) {
       const monthly = Number(window._simMonthly) || 1000000;
+      const krTotal = state.data.holdings.filter(h => h.market === "KR").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const usTotal = state.data.holdings.filter(h => h.market === "US").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const crTotal = state.data.holdings.filter(h => h.market === "CRYPTO").reduce((a, h) => a + holdEvalKrw(h), 0);
+      const cashSavTotal = Math.max(0, baseAsset - krTotal - usTotal - crTotal);
+      const pctOf = v => baseAsset > 0 ? Math.round(v * 100 / baseAsset) : 0;
       const plans = [
-        ["안정형", "원금 보호", "파킹 20% + 예·적금 80%", [[0.2,2.8,15.4],[0.8,3.3,15.4]], 0],
-        ["균형형", "절세 추천", "연금·IRP 30% + ISA 50% + 예·적금 20%", [[0.3,6.5,0],[0.5,6.5,5],[0.2,3.3,15.4]], Math.round(Math.min(monthly*0.3*12, 18000000)*0.132)],
-        ["성장형", "장기 복리", "연금·IRP 30% + ISA 40% + 일반 ETF 30%", [[0.3,6.5,0],[0.4,6.5,5],[0.3,7.5,15.4]], Math.round(Math.min(monthly*0.3*12, 18000000)*0.132)]
+        ["안정형 · 연 3.2% 가정", "원금 방어", "파킹통장 20% + 예·적금·단기채 80%", [[0.2,2.8,15.4],[0.8,3.3,15.4]], 0, "금리형 자산 위주로 원금 변동이 가장 적습니다."],
+        ["균형형 · 연 5.8% 가정", "권장 기준", "글로벌 지수 ETF 50% + 채권·배당 30% + 예·적금 20%", [[0.5,7.8,5],[0.3,4.2,5],[0.2,3.3,15.4]], Math.round(Math.min(monthly*0.3*12, 18000000)*0.132), "연금·ISA 안에 위 자산군을 나눠 담을 때의 세후 예시입니다."],
+        ["성장형 · 연 7.5% 가정", "장기 복리", "글로벌 지수 ETF 70% + 채권·배당 20% + 현금 10%", [[0.7,8.5,10],[0.2,4.5,5],[0.1,2.8,15.4]], Math.round(Math.min(monthly*0.3*12, 18000000)*0.132), "하락장 변동성(연 -15~-25%)을 감내하는 7년+ 장기 전략입니다."]
       ];
       showModal(`
         <div class="flex justify-between items-center mb-3">
-          <h3 class="text-lg font-bold">🔮 전략별 세후 수익 시뮬레이터</h3>
+          <h3 class="text-lg font-bold">전략 · 절세 가이드</h3>
           <button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button>
         </div>
-        <div class="bg-[#F3F5F7] rounded-xl p-3 mb-4 space-y-2">
+        <div class="bg-[#F3F5F7] rounded-xl p-3 mb-3 space-y-2">
           <div class="flex justify-between text-[12.5px]"><span>현재 총 자산</span><strong class="tnum">${won(baseAsset)}</strong></div>
-          <div class="flex items-center justify-between gap-2 text-[12.5px]">
+          <div class="grid grid-cols-4 gap-1.5 text-center pt-1">
+            ${[["국내",krTotal,"#3182F6"],["해외",usTotal,"#00A36C"],["코인",crTotal,"#7C3AED"],["현금·저축",cashSavTotal,"#6B7684"]].map(([l,v,c]) => `
+              <div class="bg-white rounded-lg py-1.5">
+                <div class="text-[10.5px] text-[#8B95A1]">${l}</div>
+                <div class="text-[12.5px] font-bold tnum" style="color:${c}">${pctOf(v)}%</div>
+              </div>
+            `).join("")}
+          </div>
+          <div class="flex items-center justify-between gap-2 text-[12.5px] pt-1">
             <span>월 추가 투자액 ${isRealFree?"(자유잔액)":"(예시)"}</span>
             <input id="simMonInp" value="${monthly}" onchange="window._simMonthly=parseWon(this.value)||1000000;renderSimModalBody(${baseAsset},${isRealFree})" class="inp w-36 text-right tnum py-1" />
           </div>
         </div>
+        <div class="bg-[#F5F8FF] border border-[#DBEAFE] rounded-xl p-3 mb-3 text-[12px] text-[#334155] space-y-1">
+          <div class="font-bold text-[#1E40AF]">1단계 · 절세 계좌(그릇) 납입 순서</div>
+          <div>1순위 연금저축·IRP (연 900만 한도, 세액공제) → 2순위 중개형 ISA (미납 한도 이월, 손익통산·비과세) → 3순위 일반 계좌·저축</div>
+          <div class="text-[11px] text-[#64748B]">계좌 이름이 아니라 그 안에 담은 상품(지수 ETF·채권·예금)에 따라 수익률이 달라집니다.</div>
+        </div>
+        <div class="text-[12.5px] font-bold text-[#191F28] mb-2">2단계 · 실제 담는 자산군 비중별 시뮬레이션</div>
         <div class="space-y-3">
-          ${plans.map(([title, tag, desc, buckets, taxCr]) => `
-            <div class="border border-[#ECEFF2] rounded-xl p-4 space-y-2">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2"><strong class="text-[15px]">${title}</strong><span class="badge ${title==='균형형'?'bg-[#E6F8F2] text-[#00A36C]':'bg-[#F3F5F7] text-[#6B7684]'}">${tag}</span></div>
-                ${taxCr > 0 ? `<span class="text-[11.5px] font-semibold text-[#00A36C]">연 세액공제 약 ${shortWon(taxCr)}</span>` : ""}
+          ${plans.map(([title, tag, desc, buckets, taxCr, note]) => `
+            <div class="border border-[#ECEFF2] rounded-xl p-4 space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2"><strong class="text-[14.5px]">${title}</strong><span class="badge ${tag==='권장 기준'?'bg-[#E6F8F2] text-[#00A36C]':'bg-[#F3F5F7] text-[#6B7684]'}">${tag}</span></div>
+                ${taxCr > 0 ? `<span class="text-[11px] font-semibold text-[#00A36C]">연금 활용 시 공제</span>` : ""}
               </div>
-              <div class="text-[12px] text-[#6B7684]">${desc}</div>
+              <div class="text-[12px] font-medium text-[#334155]">${desc}</div>
+              <div class="text-[11px] text-[#8B95A1]">${note}</div>
               <div class="grid grid-cols-3 gap-2 pt-1 text-center">
                 ${[3,5,10].map(yr => `<div class="bg-[#FAFBFD] rounded-lg py-2"><div class="text-[11px] text-[#8B95A1]">${yr}년 후</div><div class="font-bold text-[13.5px] tnum">${shortWon(calcStratFv(baseAsset, monthly, yr, buckets))}</div></div>`).join("")}
               </div>
             </div>
           `).join("")}
         </div>
-        <div class="text-[11px] text-[#8B95A1] mt-3">* 가정 수익률: 파킹 2.8% / 예적금 3.3% / ISA·연금 6.5% / 일반 ETF 7.5% (참고용 추정치)</div>
+        <div class="text-[11px] text-[#8B95A1] mt-3">* 실제 수익률은 시장 변동성에 따라 크게 달라질 수 있으며, 세후 계산은 참고용 단순 추정치입니다.</div>
       `);
     }
 
