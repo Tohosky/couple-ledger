@@ -1,8 +1,8 @@
 {
-    "versionCode":  18,
-    "versionName":  "3.1.1",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.1.1/couple-ledger-release.apk",
-    "notes":  "• [계좌 추가 간소화] 새 계좌 추가 창에서 바로 잔고 캡처본 업로드 → 계좌유형·증권사·예수금·보유종목까지 한 번에 자동 채우고 저장!\n• [캡처 속도 개선] flash-lite 고속 모델 + 추론 비활성화 + 타임아웃 적용 (약 2초)",
+    "versionCode":  19,
+    "versionName":  "3.2.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.2.0/couple-ledger-release.apk",
+    "notes":  "• [가상화폐 지원] 업비트 KRW 실시간 시세 + 코인 검색 + 잔고 캡처 + 보라색 코인 배지/비중\n• [배당락 자동 배당] 알림 없이 보유 종목 배당락 일정으로 월별 세후 예상 배당 차트 + 클릭 시 종목·배당락일·금액 상세 팝업\n• [원화·달러 예수금 분리] 계좌·캡처·총자산·통화 비중 도넛 모두 반영\n• [계좌 정리] 연금·절세 / 일반 투자 / 저축 필터 분리 + 일반주식·ETF 중복 옵션 제거\n• [오터치 방지] 모든 입력·수정 팝업 바깥 터치 시 닫힘 방지",
     "force":  false,
-    "updatedAt":  "2026-12-24T01:25:24.2999955Z"
+    "updatedAt":  "2026-12-24T01:53:44.7373744Z"
 }
