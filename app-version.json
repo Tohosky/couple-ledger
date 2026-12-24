@@ -1,8 +1,8 @@
 {
-    "versionCode":  21,
-    "versionName":  "3.3.1",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.3.1/couple-ledger-release.apk",
-    "notes":  "• [필터 제목 오류 수정] 희찬/지혜/공용/연금·절세/일반 투자/저축 필터 선택 시 정확한 자산 제목 표시\n• [계좌 카드 간소화] 중복 수정 버튼 및 알록달록 버튼 줄 제거 → 헤더 탭으로 수정, \u0027+ 추가\u0027 팝업(캡처·종목·배당)으로 깔끔 정리\n• [전략·절세 탭 현실화] 절세 계좌(그릇) 납입 우선순위와 실제 자산군(지수 ETF·채권·예금) 비중/현재 포트폴리오 구성 분리 안내",
+    "versionCode":  22,
+    "versionName":  "3.4.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.4.0/couple-ledger-release.apk",
+    "notes":  "• [실제 자산 노출/연금 분리] 거래소 기준 대신 실제 투자 대상(해외·미국/국내/채권·배당/코인/현금·저축)으로 분류하고, 계좌·연금(자유 인출/ISA·청약/연금·IRP) 보기 탭 추가\n• [조건부 절세 우선순위] 유동성 우선/균형/노후 장기 선택에 따라 순서 변경 — 비상금 체크 + 연금저축(600만) vs IRP(묶임·70% 제한) 구분 안내\n• [현재 비중 유지 vs 추천 비중 10년 비교] Yahoo 실시간 벤치마크(5년 연평균·변동성·미10년물·VIX) 반영 + 실시간 집중도/레버리지 진단 + 신규 자금 배분 제안",
     "force":  false,
-    "updatedAt":  "2026-12-24T03:05:45.8959810Z"
+    "updatedAt":  "2026-12-24T03:23:12.9148631Z"
 }
