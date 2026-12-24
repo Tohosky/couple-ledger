@@ -275,6 +275,11 @@
         ]);
         const fxRate = fxRows?.[0]?.rate ? Number(fxRows[0].rate) : 1400;
         state.data = { allTx, budgets, fixed, fixedLogs, savings, pms, rules, customCats, excluded, logs, holdings, snapshots, dividends, divSchedules, invNotifs, fxRate };
+        // Also silently refresh live quotes when holdings exist and last refresh was > 5 min ago
+        if (holdings.length > 0 && !state.pfRefreshing && (Date.now() - Number(window._lastQuoteSyncMs || 0) > 5 * 60 * 1000)) {
+          window._lastQuoteSyncMs = Date.now();
+          refreshQuotes(true);
+        }
       } catch (e) {
         if (e.message !== "UNAUTHORIZED") toast(e.message, true);
       } finally {
@@ -1738,12 +1743,15 @@
       if (!res.ok) throw new Error(`검색 API 오류 (${res.status})`);
       return res.json();
     }
-    async function refreshQuotes() {
-      state.pfRefreshing = true; render();
+    async function refreshQuotes(silent = false) {
+      if (state.pfRefreshing) return;
+      state.pfRefreshing = true;
+      window._lastQuoteSyncMs = Date.now();
+      if (!silent) render();
       try {
         const uniq = [...new Map(state.data.holdings.map(h => [`${h.market}:${h.ticker}`, { ticker: h.ticker, market: h.market }])).values()];
         const [j, divJson] = await Promise.all([
-          callQuotesApi(uniq, true, true),
+          callQuotesApi(uniq, !silent, true),
           fetch(`${SUPABASE_URL}/functions/v1/stock-quotes`, {
             method: "POST",
             headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${(await ensureSession()).accessToken}`, "Content-Type": "application/json" },
@@ -1797,9 +1805,9 @@
             }, "resolution=merge-duplicates,return=minimal").catch(() => {});
           }
         }
-        toast(`시세 ${cnt}종목 · 환율 ${fx.toFixed(1)}원 갱신 완료!`);
+        if (!silent) toast(`시세 ${cnt}종목 · 환율 ${fx.toFixed(1)}원 갱신 완료!`);
         await refreshAll();
-      } catch (e) { toast(e.message, true); }
+      } catch (e) { if (!silent) toast(e.message, true); }
       finally { state.pfRefreshing = false; render(); }
     }
 
