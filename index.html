@@ -1394,11 +1394,20 @@
       const hasHoldings = s && state.data.holdings.some(h => h.account_id === s.id);
       const effVal = s ? effAccVal(s) : 0;
       window._svCat = initCat;
+      window._svDraftHoldings = [];
       showModal(`
         <div class="flex justify-between items-center mb-4">
           <h3 class="text-lg font-bold">${locked ? "계좌 (조회 전용)" : s ? "계좌 수정" : "새 계좌 추가"}</h3>
           <button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button>
         </div>
+        ${!s && !locked ? `
+          <div id="svSsDrop" ondragover="event.preventDefault()" ondrop="handleSvSsDrop(event)" onclick="document.getElementById('svSsFile').click()" class="mb-3 border-2 border-dashed border-[#C7D2FE] bg-[#EEF2FF]/60 hover:border-[#4F46E5] rounded-2xl p-4 text-center cursor-pointer transition space-y-1">
+            <div class="font-bold text-[13.5px] text-[#4338CA]">📸 캡처 올려서 계좌 + 종목 한 번에 채우기</div>
+            <div class="text-[11.5px] text-[#6366F1]">이미지 선택 · 드래그 · Ctrl+V 붙여넣기</div>
+            <input id="svSsFile" type="file" accept="image/*" class="hidden" onchange="handleSvSsFile(this.files[0])" />
+          </div>
+          <div id="svSsStatus" class="mb-3"></div>
+        ` : ""}
         <form onsubmit="submitSavings(event,'${esc(s?.id || "")}')" class="space-y-3">
           <div>
             <label class="text-[12px] font-semibold text-[#6B7684]">계좌 성격</label>
@@ -1454,13 +1463,75 @@
               <button type="button" onclick="closeModal()" class="btn btn-gray">닫기</button>
               ${locked ? "" : !s ? `
                 <button type="submit" id="svChainBtn" onclick="document.getElementById('svAfterMode').value='holding'" class="btn btn-soft">저장 후 종목 추가</button>
-                <button type="submit" onclick="document.getElementById('svAfterMode').value='close'" class="btn btn-primary px-5">저장</button>
+                <button type="submit" id="svSaveBtn" onclick="document.getElementById('svAfterMode').value='close'" class="btn btn-primary px-5">저장</button>
               ` : `<button type="submit" class="btn btn-primary px-6">저장</button>`}
             </div>
           </div>
         </form>
       `);
       setSvModalCat(initCat, s?.account_type || null);
+      if (!s && !locked) {
+        setTimeout(() => {
+          window._svPasteHandler = ev => {
+            if (!document.getElementById("svSsDrop")) { document.removeEventListener("paste", window._svPasteHandler); return; }
+            const item = [...(ev.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
+            if (item) handleSvSsFile(item.getAsFile());
+          };
+          document.addEventListener("paste", window._svPasteHandler);
+        }, 50);
+      }
+    }
+    function handleSvSsDrop(e) {
+      e.preventDefault();
+      const f = e.dataTransfer?.files?.[0];
+      if (f && f.type.startsWith("image/")) handleSvSsFile(f);
+    }
+    async function handleSvSsFile(file) {
+      if (!file) return;
+      const box = document.getElementById("svSsStatus");
+      if (!box) return;
+      box.innerHTML = `<div class="text-center py-2.5 text-[12.5px] font-semibold text-[#4F46E5] bg-[#EEF2FF] rounded-xl">캡처 분석 중…</div>`;
+      try {
+        const { base64, mimeType } = await compressImageToBase64(file);
+        const s = await ensureSession();
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/parse-portfolio-screenshot`, {
+          method: "POST",
+          headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${s.accessToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ imageBase64: base64, mimeType, marketHint: "AUTO" })
+        });
+        const j = await res.json();
+        if (!j.ok) {
+          box.innerHTML = `<div class="bg-[#FFEBEE] text-[#F04452] rounded-xl p-2.5 text-[12px]">${esc(j.error || "분석 실패")}</div>`;
+          return;
+        }
+        const detectedType = SAVINGS_TYPES.includes(j.account_type) ? j.account_type : "일반주식";
+        setSvModalCat(accCategory(detectedType), detectedType);
+        const roleDisp = dRole(state.session.role);
+        const autoName = j.account_name || (j.brokerage ? `${roleDisp} ${j.brokerage.replace(/증권$/,"")} ${accTypeLabel(detectedType).replace("일반주식·ETF","주식")}`.trim() : "");
+        if (autoName && !document.getElementById("svName").value.trim()) document.getElementById("svName").value = autoName;
+        if (j.brokerage) document.getElementById("svBrk").value = j.brokerage;
+        if (j.account_mask) document.getElementById("svMask").value = j.account_mask;
+        if (j.cash_balance_krw > 0) document.getElementById("svCash").value = j.cash_balance_krw;
+        if (j.total_value_krw > 0) document.getElementById("svCur").value = j.total_value_krw;
+        window._svDraftHoldings = (j.holdings || []).map(h => ({ ...h, checked: true }));
+        const cnt = window._svDraftHoldings.length;
+        const saveBtn = document.getElementById("svSaveBtn");
+        if (saveBtn && cnt > 0) saveBtn.textContent = `계좌 + 종목 ${cnt}건 저장`;
+        box.innerHTML = `
+          <div class="bg-[#E6F8F2] text-[#065F46] rounded-xl p-3 space-y-2 text-[12px]">
+            <div class="font-bold">자동 입력 완료! (${esc(accTypeLabel(detectedType))}${j.brokerage ? " · "+esc(j.brokerage) : ""} · 종목 ${cnt}건)</div>
+            ${cnt > 0 ? `<div class="space-y-1 max-h-32 overflow-y-auto">${window._svDraftHoldings.map((h, i) => `
+              <label class="flex items-center gap-2 bg-white/80 rounded-lg px-2 py-1">
+                <input type="checkbox" checked onchange="window._svDraftHoldings[${i}].checked=this.checked" class="accent-[#00B87C]" />
+                <span class="font-semibold">${esc(h.name)}</span>
+                <span class="text-[#6B7684] ml-auto tnum">${esc(h.ticker || h.market)} · ${h.quantity}주 @ ${h.avg_price}</span>
+              </label>
+            `).join("")}</div>` : ""}
+          </div>
+        `;
+      } catch (e) {
+        box.innerHTML = `<div class="bg-[#FFEBEE] text-[#F04452] rounded-xl p-2.5 text-[12px]">${esc(e.message)}</div>`;
+      }
     }
     function setSvModalCat(cat, forceType = null) {
       window._svCat = cat;
@@ -1514,12 +1585,27 @@
         account_mask: inv ? document.getElementById("svMask").value.trim() : ""
       };
       const afterMode = document.getElementById("svAfterMode")?.value || "close";
+      const draftH = (!id && Array.isArray(window._svDraftHoldings)) ? window._svDraftHoldings.filter(h => h.checked) : [];
       try {
         if (id) await rest(`savings_accounts?id=eq.${encodeURIComponent(id)}`, "PATCH", payload);
         else await rest("savings_accounts", "POST", payload);
-        closeModal(); toast("계좌가 저장되었습니다"); await refreshAll();
-        if (!id && inv && afterMode === "holding") {
-          openHoldingModal(null, newId);
+        if (!id && draftH.length > 0) {
+          for (const r of draftH) {
+            const tk = String(r.ticker || r.name).trim().toUpperCase().slice(0, 12);
+            await rest("portfolio_holdings", "POST", {
+              id: uid("HD"), account_id: newId, ticker: tk, market: r.market,
+              name: r.name || tk, currency: r.market === "US" ? "USD" : "KRW",
+              quantity: Number(r.quantity) || 0, avg_price: Number(r.avg_price) || 0,
+              last_price: Number(r.current_price) || 0, updated_at: new Date().toISOString()
+            });
+          }
+          window._svDraftHoldings = [];
+          closeModal(); toast(`계좌 + 종목 ${draftH.length}건 저장 완료!`); await refreshAll();
+        } else {
+          closeModal(); toast("계좌가 저장되었습니다"); await refreshAll();
+          if (!id && inv && afterMode === "holding") {
+            openHoldingModal(null, newId);
+          }
         }
       } catch (err) { toast(err.message, true); }
     }
