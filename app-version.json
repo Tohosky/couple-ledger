@@ -1,8 +1,8 @@
 {
-    "versionCode":  14,
-    "versionName":  "2.8.2",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.8.2/couple-ledger-release.apk",
-    "notes":  "• 짧은 영문 키워드 경계 검사 추가 (KT가 SKT를 오인식하던 문제 해결)\n• 고정지출 자동매칭 시 \u0027금액 일치 \u003e 긴 키워드\u0027 우선순위로 매칭 정확도 향상",
+    "versionCode":  15,
+    "versionName":  "2.8.3",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v2.8.3/couple-ledger-release.apk",
+    "notes":  "• 홈 \u0027공동 생활비 (목표 대비)\u0027에 고정지출(실결제+미결제 예정) 포함 → 목표 대비 여유/초과 금액 실시간 표시\n• 고정지출 자동매칭 시 주거·공과금 / 통신·구독 / 보험·세금 등 실제 카테고리 자동 배정\n• 용돈 소속 고정지출(토스프라임·팬딩 등) 자유 잔액 이중 차감 버그 수정",
     "force":  false,
-    "updatedAt":  "2026-12-24T00:00:19.0835348Z"
+    "updatedAt":  "2026-12-24T00:08:54.5392736Z"
 }
