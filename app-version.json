@@ -1,8 +1,8 @@
 {
-    "versionCode":  23,
-    "versionName":  "3.4.1",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.4.1/couple-ledger-release.apk",
-    "notes":  "• [중복 판정 오탐·누락 수정] 동일 금액·다른 가맹점을 잘못 중복 처리하던 버그 수정 + 6시간 뒤 재전송된 동일 승인시각 SMS 중복 차단 + 페이·카드 교차 중복 정확 매칭\n• [은행·카드 파싱 대폭 개선] 우리카드(승인내역/전각 괄호), KB국민카드 SMS(일시불→옥션), 롯데카드, 카카오뱅크(GS25/컬리/카카오페이/정기이자) 깔끔 정리\n• [분류 정확도 개선] 세이프박스·부부 간 이체를 급여/수입 대신 \u0027이체\u0027로, 정기이자는 \u0027배당·이자\u0027로 정확히 분류 (수입이 무조건 급여로 찍히던 버그 수정)",
+    "versionCode":  24,
+    "versionName":  "3.4.2",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.4.2/couple-ledger-release.apk",
+    "notes":  "• [현대카드 코스트코 등 가짜 중복 버그 근본 수정] DB 저장이 실제로 성공한 뒤에만 로컬 중복 캐시를 기록하도록 분리 (전송 실패/재시도 시 다음 알림이 중복으로 버려지던 문제 해결)\n• [현대카드 가맹점 파싱 보강] \u0027코스트코코리아\u0027 깔끔 추출 + 자동분류 규칙(\u0027코스트코\u0027 → 장보기·생필품) 추가",
     "force":  false,
-    "updatedAt":  "2026-12-27T22:59:29.3086097Z"
+    "updatedAt":  "2026-12-28T00:09:26.8395878Z"
 }
