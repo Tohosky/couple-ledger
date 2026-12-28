@@ -1,8 +1,8 @@
 {
-    "versionCode":  26,
-    "versionName":  "3.4.4",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.4.4/couple-ledger-release.apk",
-    "notes":  "• [본인/부부 계좌이동 자동 이체] 화살표 없는 은행 입출금 알림(예: 우리WON뱅킹 \u0027[입금] 김희찬 1,000,000원\u0027)도 급여/수입 대신 \u0027이체 (공동)\u0027로 자동 분류\n• [토스 카드결제 가맹점 누락 수정] \u0027보너스 포인트 적립 가능\u0027 문구 때문에 모두의주차장 등 토스 결제알림이 제외되던 버그 수정",
+    "versionCode":  27,
+    "versionName":  "3.5.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.5.0/couple-ledger-release.apk",
+    "notes":  "• [4단 거래 목적별 분류] 계좌 단위가 아닌 건별 판정: ①고정지출(은행 출금 포함) → ②자동분류 규칙 → ③본인/배우자·내 통장 이체(\u0027김희찬님\u0027 제외) → ④외부 입금(수입) / 제3자 출금(미확인 정리함)\n• [전 유형 자동 분류 기억] 지출뿐 아니라 이체·저축·수입·예산구분 수정 시에도 자동분류 규칙 학습 지원\n• [빠른 정리함 개편] 상단 \u0027선택 시 앞으로 자동 분류 기억\u0027 스위치 + 이체/저축/용돈 원탭 칩 + 바로 삭제 버튼 추가",
     "force":  false,
-    "updatedAt":  "2026-12-28T00:32:51.7126328Z"
+    "updatedAt":  "2026-12-28T01:07:24.8822215Z"
 }
