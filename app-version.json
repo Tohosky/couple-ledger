@@ -1,8 +1,8 @@
 {
-    "versionCode":  24,
-    "versionName":  "3.4.2",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.4.2/couple-ledger-release.apk",
-    "notes":  "• [현대카드 코스트코 등 가짜 중복 버그 근본 수정] DB 저장이 실제로 성공한 뒤에만 로컬 중복 캐시를 기록하도록 분리 (전송 실패/재시도 시 다음 알림이 중복으로 버려지던 문제 해결)\n• [현대카드 가맹점 파싱 보강] \u0027코스트코코리아\u0027 깔끔 추출 + 자동분류 규칙(\u0027코스트코\u0027 → 장보기·생필품) 추가",
+    "versionCode":  25,
+    "versionName":  "3.4.3",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.4.3/couple-ledger-release.apk",
+    "notes":  "• [부모님 카드/알림 안정 차단] 보이지 않는 유니코드 제어문자(⁨⁩‎) 제거로 제외 키워드(조*숙·KB국민카드3070)·분류 규칙 누락 방지 + 1원 계좌인증 알림 자동 제외\n• [배우자 카드 오분류 수정] 상대방 소유 카드로 결제 시 상대 용돈 대신 \u0027공동\u0027으로 기본 분류\n• [고정지출·제외 편의 개선] 고정지출 수동 연결 시 실제 카테고리(주거/통신/보험) 유지 + \u0027이 알림 제외\u0027 키워드 확인 팝업(정상 가맹점 오차단 방지) + 알림로그 원탭 제외 규칙 이동",
     "force":  false,
-    "updatedAt":  "2026-12-28T00:09:26.8395878Z"
+    "updatedAt":  "2026-12-28T00:13:31.0843234Z"
 }
