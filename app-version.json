@@ -2,8 +2,8 @@
     "versionCode":  28,
     "versionName":  "3.6.0",
     "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.6.0/couple-ledger-release.apk",
-    "sha256":  "0c4ae97db358cc0140acd0967123f758fbe4817c7eac4f57a35ddc52f31691b8",
+    "sha256":  "33970d640b07d4eb6ed619f8ee445ac95ca22f26ef8acebf897f00438a0bc1df",
     "notes":  "• [가맹점명 4단 자동 정리] 법인명 사전 확대 + 중복 알림 더 정확한 상호 자동 병합 + 낯선 상호 AI 1회 자동 해석·캐시 + 불명 PG 결제 조용한 1초 메모 알림\n• [본인 알림 전용 분리] 미확인 정리함·알림로그·증권알림을 본인 폰 수신분만 보이게 앱·웹·DB 분리\n• [알림로그 1탭 제외 칩] 원문에서 계좌·이름 후보를 자동 추출해 1탭으로 제외 등록\n• [업데이트 내역 팝업 \u0026 보안 강화] 업데이트 후 변경 내역 1회 안내, APK 출처·SHA-256 검증, 세션 토큰 Keystore 암호화",
     "force":  false,
-    "updatedAt":  "2026-12-28T06:42:14.1802516Z"
+    "updatedAt":  "2026-12-28T06:43:33.6432336Z"
 }
