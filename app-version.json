@@ -1,9 +1,9 @@
 {
-    "versionCode":  28,
-    "versionName":  "3.6.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.6.0/couple-ledger-release.apk",
-    "sha256":  "33970d640b07d4eb6ed619f8ee445ac95ca22f26ef8acebf897f00438a0bc1df",
-    "notes":  "• [가맹점명 4단 자동 정리] 법인명 사전 확대 + 중복 알림 더 정확한 상호 자동 병합 + 낯선 상호 AI 1회 자동 해석·캐시 + 불명 PG 결제 조용한 1초 메모 알림\n• [본인 알림 전용 분리] 미확인 정리함·알림로그·증권알림을 본인 폰 수신분만 보이게 앱·웹·DB 분리\n• [알림로그 1탭 제외 칩] 원문에서 계좌·이름 후보를 자동 추출해 1탭으로 제외 등록\n• [업데이트 내역 팝업 \u0026 보안 강화] 업데이트 후 변경 내역 1회 안내, APK 출처·SHA-256 검증, 세션 토큰 Keystore 암호화",
+    "versionCode":  29,
+    "versionName":  "3.6.1",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.6.1/couple-ledger-release.apk",
+    "sha256":  "4e7f406e2102c4d0a90a60b269da97c981d72b5021fce9bc3834b5fab03b5771",
+    "notes":  "• [다중 브랜드 법인 오탐 방지] 롯데지알에스·씨제이푸드빌·더본코리아·SPC·지에스리테일 등은 특정 브랜드로 추측 치환하지 않고 원문 유지 + 카테고리만 분류\n• [실시간 AI 안전장치] 1:1 확정 법인만 브랜드 정리, AI 추측은 high 확신일 때만 반영하고 자동 규칙 박제는 중단(사용자 확인·수정 시에만 저장)\n• [거래 상세 알림 원문 보관] 홈 목록은 깔끔하게 유지하고 눌러서 열 때 원본 알림 문구 바로 확인",
     "force":  false,
-    "updatedAt":  "2026-12-28T06:43:33.6432336Z"
+    "updatedAt":  "2026-12-28T06:56:53.9507201Z"
 }
