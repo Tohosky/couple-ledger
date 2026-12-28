@@ -1,8 +1,9 @@
 {
-    "versionCode":  27,
-    "versionName":  "3.5.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.5.0/couple-ledger-release.apk",
-    "notes":  "• [4단 거래 목적별 분류] 계좌 단위가 아닌 건별 판정: ①고정지출(은행 출금 포함) → ②자동분류 규칙 → ③본인/배우자·내 통장 이체(\u0027김희찬님\u0027 제외) → ④외부 입금(수입) / 제3자 출금(미확인 정리함)\n• [전 유형 자동 분류 기억] 지출뿐 아니라 이체·저축·수입·예산구분 수정 시에도 자동분류 규칙 학습 지원\n• [빠른 정리함 개편] 상단 \u0027선택 시 앞으로 자동 분류 기억\u0027 스위치 + 이체/저축/용돈 원탭 칩 + 바로 삭제 버튼 추가",
+    "versionCode":  28,
+    "versionName":  "3.6.0",
+    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.6.0/couple-ledger-release.apk",
+    "sha256":  "0c4ae97db358cc0140acd0967123f758fbe4817c7eac4f57a35ddc52f31691b8",
+    "notes":  "• [가맹점명 4단 자동 정리] 법인명 사전 확대 + 중복 알림 더 정확한 상호 자동 병합 + 낯선 상호 AI 1회 자동 해석·캐시 + 불명 PG 결제 조용한 1초 메모 알림\n• [본인 알림 전용 분리] 미확인 정리함·알림로그·증권알림을 본인 폰 수신분만 보이게 앱·웹·DB 분리\n• [알림로그 1탭 제외 칩] 원문에서 계좌·이름 후보를 자동 추출해 1탭으로 제외 등록\n• [업데이트 내역 팝업 \u0026 보안 강화] 업데이트 후 변경 내역 1회 안내, APK 출처·SHA-256 검증, 세션 토큰 Keystore 암호화",
     "force":  false,
-    "updatedAt":  "2026-12-28T01:07:24.8822215Z"
+    "updatedAt":  "2026-12-28T06:42:14.1802516Z"
 }
