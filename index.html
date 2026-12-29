@@ -695,7 +695,10 @@
                   <button onclick="state.txFilterType='${k}';render()" class="px-2.5 py-1 rounded-lg text-[12.5px] font-semibold ${state.txFilterType===k?'bg-white text-[#3182F6] shadow-sm':'text-[#6B7684]'}">${k}</button>
                 `).join("")}
               </div>
-              <input id="txSearchInp" value="${esc(state.txSearch)}" oninput="onSearchInput('txSearch',this)" placeholder="가맹점·카테고리·메모 검색" class="inp w-56 py-1.5" />
+              <div class="relative flex items-center">
+                <input id="txSearchInp" type="search" autocomplete="off" spellcheck="false" value="${esc(state.txSearch)}" oninput="onSearchInput('txSearch',this)" placeholder="가맹점·카테고리·메모 검색" class="inp w-56 py-1.5 pr-7" />
+                ${state.txSearch ? `<button type="button" onclick="state.txSearch='';render()" class="absolute right-2 text-[#8B95A1] hover:text-[#191F28] text-[13px]" title="지우기">✕</button>` : ""}
+              </div>
               <label class="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#6B7684] bg-[#F3F5F7] rounded-xl px-3 py-1.5 cursor-pointer whitespace-nowrap">
                 <input type="checkbox" ${state.hideTransfers ? "checked" : ""} onchange="state.hideTransfers=this.checked;render()" class="accent-[#3182F6]" />
                 <span>이체 숨기기</span>
@@ -1218,7 +1221,10 @@
         const list = kw ? state.data.rules.filter(r => `${r.keyword} ${r.display_name} ${r.category} ${r.tx_type}`.toLowerCase().includes(kw)) : state.data.rules;
         body = `
           <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
-            <input id="ruleSearchInp" value="${esc(state.ruleSearch)}" oninput="onSearchInput('ruleSearch',this)" placeholder="키워드·별칭·카테고리 검색" class="inp w-72" />
+            <div class="relative flex items-center">
+              <input id="ruleSearchInp" type="search" autocomplete="off" spellcheck="false" value="${esc(state.ruleSearch)}" oninput="onSearchInput('ruleSearch',this)" placeholder="키워드·별칭·카테고리 검색" class="inp w-72 pr-7" />
+              ${state.ruleSearch ? `<button type="button" onclick="state.ruleSearch='';render()" class="absolute right-2 text-[#8B95A1] hover:text-[#191F28] text-[13px]" title="지우기">✕</button>` : ""}
+            </div>
             <button onclick="openRuleModal()" class="btn btn-primary">+ 규칙 추가</button>
           </div>
           <table class="w-full">
@@ -1281,7 +1287,7 @@
         <div class="space-y-4">
           <div class="flex gap-1.5 flex-wrap">
             ${subs.map(([id, lbl]) => `
-              <button onclick="state.settingsTab='${id}';saveUiState();render()" class="btn ${state.settingsTab===id?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'}">${lbl}</button>
+              <button onclick="if('${id}'!=='rules')state.ruleSearch='';state.settingsTab='${id}';saveUiState();render()" class="btn ${state.settingsTab===id?'btn-primary':'bg-white border border-[#ECEFF2] text-[#4E5968]'}">${lbl}</button>
             `).join("")}
           </div>
           <div class="card p-5 overflow-x-auto">${body}</div>
@@ -1324,9 +1330,13 @@
       } catch (err) { toast(err.message, true); }
     }
     function logout() { saveSession(null); render(); }
-    function switchTab(t) { state.tab = t; saveUiState(); render(); }
-    function changeMonth(d) { state.month = shiftYm(state.month, d); saveUiState(); refreshAll(); }
-    function openAllowance(bt) { state.txFilterBudget = bt; state.txFilterType = "지출"; state.tab = "tx"; saveUiState(); render(); }
+    function switchTab(t) {
+      if (t !== "tx") state.txSearch = "";
+      if (t !== "settings") state.ruleSearch = "";
+      state.tab = t; saveUiState(); render();
+    }
+    function changeMonth(d) { state.month = shiftYm(state.month, d); state.txSearch = ""; saveUiState(); refreshAll(); }
+    function openAllowance(bt) { state.txFilterBudget = bt; state.txFilterType = "지출"; state.txSearch = ""; state.tab = "tx"; saveUiState(); render(); }
 
     async function toggleFixed(id, paid) {
       try {
@@ -2077,7 +2087,7 @@
           ${!h ? `
             <div class="bg-[#F5F8FF] border border-[#DBEAFE] rounded-xl p-3 space-y-2">
               <div class="flex gap-2">
-                <input id="hdSearch" class="inp py-1.5 text-[13px]" placeholder="종목명/티커 검색 (예: 삼성전자, 팔란티어, PLTR, 비트코인)" onkeydown="if(event.key==='Enter'){event.preventDefault();runHoldingSearch();}" />
+                <input id="hdSearch" type="search" autocomplete="off" spellcheck="false" class="inp py-1.5 text-[13px]" placeholder="종목명/티커 검색 (예: 삼성전자, 팔란티어, PLTR, 비트코인)" onkeydown="if(event.key==='Enter'){event.preventDefault();runHoldingSearch();}" />
                 <button type="button" onclick="runHoldingSearch()" class="btn btn-primary py-1.5 px-3 text-[12.5px] shrink-0">검색</button>
               </div>
               <div id="hdSearchResults" class="space-y-1 max-h-40 overflow-y-auto"></div>
@@ -2133,6 +2143,8 @@
       onHoldingMktChange();
       document.getElementById("hdTk").value = it.ticker;
       document.getElementById("hdName").value = it.name;
+      const sInp = document.getElementById("hdSearch");
+      if (sInp) sInp.value = "";
       document.getElementById("hdSearchResults").innerHTML = "";
       await lookupHolding();
     }
