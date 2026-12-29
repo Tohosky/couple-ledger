@@ -546,10 +546,13 @@
 
           <div class="card p-5 space-y-2">
             <div class="flex items-center justify-between mb-1">
-              <h2 class="font-bold text-[15.5px]">이번 달 최근 거래</h2>
+              <div class="flex items-center gap-2">
+                <h2 class="font-bold text-[15.5px]">이번 달 최근 거래</h2>
+                <span class="badge bg-[#EBF3FE] text-[#3182F6]">${esc(dRole(state.session.role))}</span>
+              </div>
               <button onclick="switchTab('tx')" class="text-[12.5px] font-semibold text-[#3182F6]">전체 보기 ›</button>
             </div>
-            ${cf.mTx.filter(t => t.tx_type !== "이체").slice(0, 7).map(t => {
+            ${cf.mTx.filter(t => t.tx_type !== "이체" && t.member_role === state.session.role && t.budget_type !== otherAllow(state.session.role)).slice(0, 7).map(t => {
               const isRefund = t.tx_type === "지출" && Number(t.amount) < 0;
               const cls = t.tx_type === "수입" || isRefund ? "text-[#00B87C]" : t.tx_type === "저축" ? "text-[#3182F6]" : "";
               const sign = t.tx_type === "수입" || isRefund ? "+" : "-";
@@ -562,7 +565,7 @@
                   <div class="font-semibold tnum ${cls} shrink-0 ml-3">${sign}${won(Math.abs(t.amount))}</div>
                 </div>
               `;
-            }).join("") || `<div class="text-[13px] text-[#8B95A1] py-6 text-center">이번 달 거래 내역이 없습니다.</div>`}
+            }).join("") || `<div class="text-[13px] text-[#8B95A1] py-6 text-center">이번 달 ${esc(dRole(state.session.role))} 거래 내역이 없습니다.</div>`}
           </div>
         </div>
       `;
