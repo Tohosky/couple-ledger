@@ -365,8 +365,7 @@
       }
       const [y, m] = state.month.split("-");
       const cf = computeCashFlow();
-      const myOtherAllow = otherAllow(state.session.role);
-      const visFixed = state.data.fixed.filter(f => !/^\[(수입|이체)\]/.test(f.name) && f.budget_type !== myOtherAllow);
+      const visFixed = state.data.fixed.filter(f => !/^\[(수입|이체)\]/.test(f.name) && f.owner === state.session.role);
       const visFixedDone = visFixed.filter(f => cf.paidIds.has(f.id) || (cf.linkedMap[f.id] || []).length > 0).length;
       const unpaid = Math.max(0, visFixed.length - visFixedDone);
       const tabs = [
@@ -575,9 +574,8 @@
 
     function renderFixed(cf) {
       const m = Number(state.month.split("-")[1]);
-      const myOtherAllow = otherAllow(state.session.role);
       const sorted = [...state.data.fixed]
-        .filter(f => !/^\[(수입|이체)\]/.test(f.name) && f.budget_type !== myOtherAllow)
+        .filter(f => !/^\[(수입|이체)\]/.test(f.name) && f.owner === state.session.role)
         .sort((a, b) => (a.pay_day === 0 ? 99 : a.pay_day) - (b.pay_day === 0 ? 99 : b.pay_day));
       const logMap = Object.fromEntries(state.data.fixedLogs.map(l => [l.fixed_id, l]));
       let visFixedEff = 0, visFixedPaid = 0, visFixedDone = 0;
@@ -601,7 +599,7 @@
             <div class="space-y-1 flex-1 min-w-[260px]">
               <div class="flex items-center gap-2">
                 <h2 class="font-bold text-[17px]">${m}월 고정지출 · 정기결제</h2>
-                <span class="badge bg-[#EBF3FE] text-[#3182F6]">공동 · ${esc(dRole(state.session.role))}</span>
+                <span class="badge bg-[#EBF3FE] text-[#3182F6]">${esc(dRole(state.session.role))} 등록</span>
                 <span class="badge bg-[#E6F8F2] text-[#00A36C]">${visFixedDone} / ${sorted.length}건 완료</span>
               </div>
               <div class="flex items-baseline gap-3">
@@ -1389,7 +1387,8 @@
         amount: amt,
         payment_method: document.getElementById("fxMethod").value.trim(),
         status: existing?.status || "미납",
-        match_keywords: document.getElementById("fxKw").value.trim()
+        match_keywords: document.getElementById("fxKw").value.trim(),
+        ...(id ? {} : { owner: state.session.role })
       };
       try {
         if (id) await rest(`fixed_expenses?id=eq.${encodeURIComponent(id)}`, "PATCH", payload);
