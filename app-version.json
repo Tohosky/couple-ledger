@@ -1,9 +1,9 @@
 {
-  "versionCode": 31,
-  "versionName": "3.7.1",
-  "apkUrl": "https://github.com/Tohosky/couple-ledger/releases/download/v3.7.1/couple-ledger-release.apk",
-  "sha256": "07ebf48c79a5c967470e022e15e1577a9b9210c9d2a8057baf4b7a640b0d6f53",
-  "notes": "• [홈 최근 거래 내역 개인화] 홈 화면 최근 거래 내역에서 로그인한 본인(희찬/지혜) 거래만 깔끔하게 표시 (공동·상대방 전체 내역은 '내역' 탭에서 확인)",
+  "versionCode": 32,
+  "versionName": "3.7.2",
+  "apkUrl": "https://github.com/Tohosky/couple-ledger/releases/download/v3.7.2/couple-ledger-release.apk",
+  "sha256": "417c595824927e2dd97017830c2bf1d4dd7e362f1776a658d1c57ee7dbe3f511",
+  "notes": "• [미확인 알림 · 정기거래 버그 수정] 미확인 알림에서 수정하거나 '정기 거래' 등록 시 자동으로 확인 완료·고정지출 연결 처리되어 미확인 목록에서 즉시 사라지도록 개선\n• [정기거래 중복 등록 방지] 이미 등록된 고정지출이면 중복 생성하지 않고 기존 항목에 연결 + 자동매칭 키워드 자동 저장",
   "force": false,
-  "updatedAt": "2026-12-29T07:45:44.795034Z"
+  "updatedAt": "2026-12-29T07:56:17.639127Z"
 }
