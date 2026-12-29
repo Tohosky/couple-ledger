@@ -557,15 +557,30 @@ fun FixedTab(
     onRegisterRecurring: (RecurringCandidate) -> Unit,
     onIgnoreRecurring: (String) -> Unit
 ) {
+    var ownerFilter by remember(d.role) { mutableStateOf(d.role) }
     val logMap = d.fixedLogs.associateBy { it.fixedId }
     val linkedByFixed = d.monthTx.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() }.groupBy { it.linkedFixedId }
     val sorted = d.fixedExpenses
-        .filter { !Regex("^\\[(수입|이체)\\]").containsMatchIn(it.name) }
+        .filter { !Regex("^\\[(수입|이체)\\]").containsMatchIn(it.name) && (ownerFilter == "ALL" || it.owner == ownerFilter) }
         .sortedBy { if (it.payDay == 0) 99 else it.payDay }
-    val cf = computeCashFlow(d)
-    val totalAll = cf.totalFixedAll
-    val totalPaid = cf.totalFixedPaid
-    val doneCount = cf.fixedDoneCount
+    var totalAll = 0L
+    var totalPaid = 0L
+    var doneCount = 0
+    for (f in sorted) {
+        val linkedTxs = linkedByFixed[f.id].orEmpty()
+        if (linkedTxs.isNotEmpty()) {
+            val actualAmt = linkedTxs.sumOf { it.amount }
+            totalAll += actualAmt
+            totalPaid += actualAmt
+            doneCount++
+        } else if (logMap.containsKey(f.id)) {
+            totalAll += f.amount
+            totalPaid += f.amount
+            doneCount++
+        } else {
+            totalAll += f.amount
+        }
+    }
     val mm = d.selectedMonth.substringAfter("-").toIntOrNull() ?: 1
 
     LazyColumn(
@@ -576,7 +591,18 @@ fun FixedTab(
         item {
             TossCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("${mm}월 고정지출 진행률", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${mm}월 고정지출 진행률", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                        Surface(color = AppColors.BlueSoft, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                if (ownerFilter == "ALL") "부부 전체" else "${LedgerConstants.displayRole(ownerFilter)} 등록",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.Blue,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Surface(color = AppColors.GreenSoft, shape = RoundedCornerShape(999.dp)) {
                         Text("$doneCount / ${sorted.size}건 완료", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Green, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                     }
@@ -588,6 +614,18 @@ fun FixedTab(
                 }
                 Spacer(Modifier.height(10.dp))
                 ProgressTrack(if (totalAll > 0L) totalPaid.toFloat() / totalAll.toFloat() else 0f, color = AppColors.Green, height = 8.dp)
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("ALL" to "전체", "남편" to LedgerConstants.displayRole("남편"), "아내" to LedgerConstants.displayRole("아내")).forEach { (key, label) ->
+                    FilterChip(
+                        selected = ownerFilter == key,
+                        onClick = { ownerFilter = key },
+                        label = { Text(label, fontSize = 12.5.sp, fontWeight = if (ownerFilter == key) FontWeight.SemiBold else FontWeight.Medium) }
+                    )
+                }
             }
         }
 
@@ -673,7 +711,9 @@ fun FixedTab(
                                     else -> ""
                                 }
                                 val dayLabel = if (f.payDay == 0) "매월 변동" else "매월 ${f.payDay}일"
-                                Text("$dayLabel · ${f.paymentMethod}$paidNote", fontSize = 12.sp, color = AppColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val budgetLabel = LedgerConstants.displayBudget(f.budgetType)
+                                val ownerPrefix = if (ownerFilter == "ALL") "${LedgerConstants.displayRole(f.owner)} · " else ""
+                                Text("$ownerPrefix$budgetLabel · $dayLabel · ${f.paymentMethod}$paidNote", fontSize = 12.sp, color = AppColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (kws.isNotEmpty()) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         kws.take(3).forEach { kw ->
@@ -813,6 +853,13 @@ fun CalendarTab(
                 value = searchKw,
                 onValueChange = onSearchChange,
                 placeholder = { Text("가맹점, 카테고리, 메모 검색...", fontSize = 13.sp) },
+                trailingIcon = {
+                    if (searchKw.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Text("✕", fontSize = 13.sp, color = AppColors.Sub)
+                        }
+                    }
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()

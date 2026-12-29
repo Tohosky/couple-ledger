@@ -329,7 +329,8 @@ class SupabaseClient(private val cache: LocalCache) {
                 amount = o.getLong("amount"),
                 paymentMethod = o.optString("payment_method", ""),
                 status = o.optString("status", "미납"),
-                matchKeywords = o.optString("match_keywords", "")
+                matchKeywords = o.optString("match_keywords", ""),
+                owner = o.optString("owner", if (o.optString("budget_type") == "아내용돈") "아내" else "남편")
             )
         }
         val prevYmStr = selYm.minusMonths(1).toString()
@@ -1013,6 +1014,7 @@ class SupabaseClient(private val cache: LocalCache) {
             put("payment_method", item.paymentMethod.trim())
             put("status", item.status.ifBlank { "미납" })
             put("match_keywords", item.matchKeywords.trim())
+            if (isNew) put("owner", session.role)
         }
         if (isNew || item.id.isBlank()) {
             postRest("fixed_expenses", obj, session.accessToken)
@@ -1930,6 +1932,7 @@ class SupabaseClient(private val cache: LocalCache) {
                 put("amount", kotlin.math.abs(amount))
                 put("payment_method", paymentMethod)
                 put("status", "완료")
+                put("owner", session.role)
                 if (matchKw.isNotEmpty()) put("match_keywords", matchKw)
             }
             postRest("fixed_expenses", fxObj, session.accessToken)

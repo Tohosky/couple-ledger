@@ -24,8 +24,8 @@ android {
         applicationId = "com.coupleledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "3.7.3"
+        versionCode = 34
+        versionName = "3.7.4"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://fjuwzceabljxpchbftdu.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AAu_2ZQwICzP1LWqn_ivag_2KxQAISD\"")
@@ -33,7 +33,7 @@ android {
         buildConfigField(
             "String",
             "RELEASE_NOTES",
-            "\"• [갤럭시 S23 하단 3버튼 겹침 근본 수정] Android 15 모달 전체(19개)에 SafeModalDialog(decorFitsSystemWindows=false + 시스템바 실측 여백) 적용 — 3버튼·제스처·키보드 모두 겹침 없이 표시\""
+            "\"• [고정지출 3탭 분리] 전체 / 희찬 / 지혜 전환 칩 추가 (기본: 본인 등록 항목만 표시, 미납 배지도 본인 기준)\\n• [검색 초기화 개선] 탭 이동 시 거래 검색어 자동 초기화 + 검색창 ✕ 지우기 버튼 추가\""
         )
     }
 

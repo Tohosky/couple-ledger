@@ -235,7 +235,7 @@ class LocalCache(context: Context) {
                 put(JSONObject().apply {
                     put("id", f.id); put("n", f.name); put("bt", f.budgetType); put("pd", f.payDay)
                     put("amt", f.amount); put("pm", f.paymentMethod); put("st", f.status)
-                    put("mk", f.matchKeywords)
+                    put("mk", f.matchKeywords); put("ow", f.owner)
                 })
             }
         })
@@ -351,7 +351,8 @@ class LocalCache(context: Context) {
                 FixedExpense(
                     o.getString("id"), o.getString("n"), o.getString("bt"),
                     o.getInt("pd"), o.getLong("amt"), o.getString("pm"), o.getString("st"),
-                    o.optString("mk", "")
+                    o.optString("mk", ""),
+                    o.optString("ow", if (o.getString("bt") == "아내용돈") "아내" else "남편")
                 )
             }
         }

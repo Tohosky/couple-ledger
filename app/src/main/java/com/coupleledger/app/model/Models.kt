@@ -46,7 +46,8 @@ data class FixedExpense(
     val amount: Long,
     val paymentMethod: String,
     val status: String,
-    val matchKeywords: String = ""
+    val matchKeywords: String = "",
+    val owner: String = "남편"
 ) {
     fun keywordList(): List<String> = matchKeywords
         .split(",")

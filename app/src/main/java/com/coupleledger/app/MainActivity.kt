@@ -427,6 +427,7 @@ private fun CoupleLedgerRoot(
                 val linkedIds = curDash?.monthTx?.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() }?.map { it.linkedFixedId }?.toSet() ?: emptySet()
                 val unpaidCount = curDash?.fixedExpenses?.count {
                     !Regex("^\\[(수입|이체)\\]").containsMatchIn(it.name) &&
+                        it.owner == role &&
                         !paidIds.contains(it.id) &&
                         !linkedIds.contains(it.id)
                 } ?: 0
@@ -438,7 +439,10 @@ private fun CoupleLedgerRoot(
                 ).forEach { (tabId, title, icon) ->
                     NavigationBarItem(
                         selected = currentTab == tabId,
-                        onClick = { currentTab = tabId },
+                        onClick = {
+                            calSearch = ""
+                            currentTab = tabId
+                        },
                         icon = {
                             if (tabId == "fixed" && unpaidCount > 0) {
                                 BadgedBox(badge = { Badge(containerColor = AppColors.Amber) { Text("$unpaidCount") } }) { Icon(icon, title) }
