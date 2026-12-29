@@ -3,6 +3,10 @@ package com.coupleledger.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.Gravity
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -75,45 +79,147 @@ internal fun SafeModalDialog(
         )
     ) {
         val dialogView = LocalView.current
+        var listenerTopPx by remember { mutableIntStateOf(0) }
+        var listenerBottomPx by remember { mutableIntStateOf(0) }
+        var listenerLeftPx by remember { mutableIntStateOf(0) }
+        var listenerRightPx by remember { mutableIntStateOf(0) }
+
+        val readMetrics: () -> IntArray = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && activity != null) {
+                val wi = activity.windowManager.currentWindowMetrics.windowInsets
+                val bars = wi.getInsets(android.view.WindowInsets.Type.systemBars())
+                val cutout = wi.getInsets(android.view.WindowInsets.Type.displayCutout())
+                val tap = wi.getInsets(android.view.WindowInsets.Type.tappableElement())
+                val gest = wi.getInsets(android.view.WindowInsets.Type.mandatorySystemGestures())
+                val ime = wi.getInsets(android.view.WindowInsets.Type.ime())
+                intArrayOf(
+                    maxOf(bars.top, cutout.top),
+                    maxOf(bars.bottom, tap.bottom, gest.bottom, ime.bottom),
+                    maxOf(bars.left, cutout.left),
+                    maxOf(bars.right, cutout.right)
+                )
+            } else {
+                intArrayOf(0, 0, 0, 0)
+            }
+        }
+        var metricsTopPx by remember { mutableIntStateOf(readMetrics()[0]) }
+        var metricsBottomPx by remember { mutableIntStateOf(readMetrics()[1]) }
+        var metricsLeftPx by remember { mutableIntStateOf(readMetrics()[2]) }
+        var metricsRightPx by remember { mutableIntStateOf(readMetrics()[3]) }
+
+        DisposableEffect(dialogView, activity) {
+            val syncMetrics = {
+                val m = readMetrics()
+                if (m[0] != metricsTopPx) metricsTopPx = m[0]
+                if (m[1] != metricsBottomPx) metricsBottomPx = m[1]
+                if (m[2] != metricsLeftPx) metricsLeftPx = m[2]
+                if (m[3] != metricsRightPx) metricsRightPx = m[3]
+            }
+            val insetListener = androidx.core.view.OnApplyWindowInsetsListener { v, wi ->
+                val bars = wi.getInsets(WindowInsetsCompat.Type.systemBars())
+                val cutout = wi.getInsets(WindowInsetsCompat.Type.displayCutout())
+                val tap = wi.getInsets(WindowInsetsCompat.Type.tappableElement())
+                val gest = wi.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
+                val ime = wi.getInsets(WindowInsetsCompat.Type.ime())
+                val t = maxOf(bars.top, cutout.top)
+                val b = maxOf(bars.bottom, tap.bottom, gest.bottom, ime.bottom)
+                val l = maxOf(bars.left, cutout.left)
+                val r = maxOf(bars.right, cutout.right)
+                if (t != listenerTopPx) listenerTopPx = t
+                if (b != listenerBottomPx) listenerBottomPx = b
+                if (l != listenerLeftPx) listenerLeftPx = l
+                if (r != listenerRightPx) listenerRightPx = r
+                syncMetrics()
+                ViewCompat.onApplyWindowInsets(v, wi)
+            }
+            ViewCompat.setOnApplyWindowInsetsListener(dialogView, insetListener)
+            val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { syncMetrics() }
+            dialogView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+            ViewCompat.requestApplyInsets(dialogView)
+            onDispose {
+                ViewCompat.setOnApplyWindowInsetsListener(dialogView, null)
+                if (dialogView.viewTreeObserver.isAlive) {
+                    dialogView.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
+                }
+            }
+        }
+
         SideEffect {
             val win = (dialogView.parent as? DialogWindowProvider)?.window
             if (win != null) {
                 WindowCompat.setDecorFitsSystemWindows(win, false)
-                win.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
-                win.setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT
-                )
+                win.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
                 @Suppress("DEPRECATION")
-                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                win.clearFlags(
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+                )
+                win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                @Suppress("DEPRECATION")
+                run {
+                    win.statusBarColor = android.graphics.Color.TRANSPARENT
+                    win.navigationBarColor = android.graphics.Color.TRANSPARENT
+                }
+                win.setGravity(Gravity.CENTER)
+                win.attributes = win.attributes.apply {
+                    width = WindowManager.LayoutParams.MATCH_PARENT
+                    height = WindowManager.LayoutParams.MATCH_PARENT
+                    x = 0
+                    y = 0
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                win.decorView.setPadding(0, 0, 0, 0)
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
                 win.setDimAmount(0.45f)
             }
         }
 
-        val dialogStatusTop = WindowInsets.statusBars.getTop(density)
-        val dialogCutoutTop = WindowInsets.displayCutout.getTop(density)
-        val dialogNavBottom = WindowInsets.navigationBars.getBottom(density)
-        val dialogImeBottom = WindowInsets.ime.getBottom(density)
-        val dialogLeft = WindowInsets.systemBars.getLeft(density, layoutDirection)
-        val dialogRight = WindowInsets.systemBars.getRight(density, layoutDirection)
-
         val actRoot = activity?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
         val actBars = actRoot?.getInsets(WindowInsetsCompat.Type.systemBars())
         val actCutout = actRoot?.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val actTap = actRoot?.getInsets(WindowInsetsCompat.Type.tappableElement())
+        val actGest = actRoot?.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
         val actIme = actRoot?.getInsets(WindowInsetsCompat.Type.ime())
 
+        val dialogTopPx = maxOf(
+            WindowInsets.statusBars.getTop(density),
+            WindowInsets.displayCutout.getTop(density)
+        )
+        val dialogBottomPx = maxOf(
+            WindowInsets.navigationBars.getBottom(density),
+            WindowInsets.tappableElement.getBottom(density),
+            WindowInsets.mandatorySystemGestures.getBottom(density),
+            WindowInsets.ime.getBottom(density)
+        )
+        val dialogLeftPx = WindowInsets.systemBars.getLeft(density, layoutDirection)
+        val dialogRightPx = WindowInsets.systemBars.getRight(density, layoutDirection)
+
         val topInsetDp = with(density) {
-            maxOf(dialogStatusTop, dialogCutoutTop, actBars?.top ?: 0, actCutout?.top ?: 0).toDp()
+            maxOf(dialogTopPx, listenerTopPx, metricsTopPx, actBars?.top ?: 0, actCutout?.top ?: 0).toDp()
         }
         val bottomInsetDp = with(density) {
-            maxOf(dialogNavBottom, dialogImeBottom, actBars?.bottom ?: 0, actIme?.bottom ?: 0).toDp()
+            maxOf(
+                dialogBottomPx,
+                listenerBottomPx,
+                metricsBottomPx,
+                actBars?.bottom ?: 0,
+                actTap?.bottom ?: 0,
+                actGest?.bottom ?: 0,
+                actIme?.bottom ?: 0
+            ).toDp()
         }
         val leftInsetDp = with(density) {
-            maxOf(dialogLeft, actBars?.left ?: 0).toDp()
+            maxOf(dialogLeftPx, listenerLeftPx, metricsLeftPx, actBars?.left ?: 0).toDp()
         }
         val rightInsetDp = with(density) {
-            maxOf(dialogRight, actBars?.right ?: 0).toDp()
+            maxOf(dialogRightPx, listenerRightPx, metricsRightPx, actBars?.right ?: 0).toDp()
         }
+
+        val finalTopDp = maxOf(topInsetDp, 12.dp) + verticalPadding
+        val finalBottomDp = maxOf(bottomInsetDp, 24.dp) + maxOf(verticalPadding, 28.dp)
 
         Box(
             modifier = Modifier
@@ -121,8 +227,8 @@ internal fun SafeModalDialog(
                 .padding(
                     start = leftInsetDp + horizontalPadding,
                     end = rightInsetDp + horizontalPadding,
-                    top = topInsetDp + verticalPadding,
-                    bottom = bottomInsetDp + verticalPadding
+                    top = finalTopDp,
+                    bottom = finalBottomDp
                 )
                 .let { mod ->
                     if (dismissOnClickOutside) {

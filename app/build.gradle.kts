@@ -24,8 +24,8 @@ android {
         applicationId = "com.coupleledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "3.7.4"
+        versionCode = 35
+        versionName = "3.7.5"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://fjuwzceabljxpchbftdu.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AAu_2ZQwICzP1LWqn_ivag_2KxQAISD\"")
@@ -33,7 +33,7 @@ android {
         buildConfigField(
             "String",
             "RELEASE_NOTES",
-            "\"• [고정지출 3탭 분리] 전체 / 희찬 / 지혜 전환 칩 추가 (기본: 본인 등록 항목만 표시, 미납 배지도 본인 기준)\\n• [검색 초기화 개선] 탭 이동 시 거래 검색어 자동 초기화 + 검색창 ✕ 지우기 버튼 추가\""
+            "\"• [모달 하단 잘림·3버튼 겹침 재수정] currentWindowMetrics + 실시간 Inset 리스너 + 투명 전체화면 Dialog 윈도우 + 하단 최소 안전 여백 강화 (갤럭시 S23 3버튼 · S25 울트라 제스처 모두 대응)\""
         )
     }
 
