@@ -1,7 +1,12 @@
 package com.coupleledger.app.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -15,13 +20,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.coupleledger.app.BuildConfig
 import com.coupleledger.app.model.*
 import com.coupleledger.app.parser.NotificationParser
@@ -30,6 +44,114 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+internal fun SafeModalDialog(
+    onDismissRequest: () -> Unit,
+    dismissOnClickOutside: Boolean = false,
+    horizontalPadding: Dp = 16.dp,
+    verticalPadding: Dp = 16.dp,
+    maxHeightFraction: Float? = null,
+    maxHeightDp: Dp? = null,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val activity = remember(context) { context.findActivity() }
+
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = dismissOnClickOutside
+        )
+    ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val win = (dialogView.parent as? DialogWindowProvider)?.window
+            if (win != null) {
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+                win.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+                win.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+                @Suppress("DEPRECATION")
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                win.setDimAmount(0.45f)
+            }
+        }
+
+        val dialogStatusTop = WindowInsets.statusBars.getTop(density)
+        val dialogCutoutTop = WindowInsets.displayCutout.getTop(density)
+        val dialogNavBottom = WindowInsets.navigationBars.getBottom(density)
+        val dialogImeBottom = WindowInsets.ime.getBottom(density)
+        val dialogLeft = WindowInsets.systemBars.getLeft(density, layoutDirection)
+        val dialogRight = WindowInsets.systemBars.getRight(density, layoutDirection)
+
+        val actRoot = activity?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+        val actBars = actRoot?.getInsets(WindowInsetsCompat.Type.systemBars())
+        val actCutout = actRoot?.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val actIme = actRoot?.getInsets(WindowInsetsCompat.Type.ime())
+
+        val topInsetDp = with(density) {
+            maxOf(dialogStatusTop, dialogCutoutTop, actBars?.top ?: 0, actCutout?.top ?: 0).toDp()
+        }
+        val bottomInsetDp = with(density) {
+            maxOf(dialogNavBottom, dialogImeBottom, actBars?.bottom ?: 0, actIme?.bottom ?: 0).toDp()
+        }
+        val leftInsetDp = with(density) {
+            maxOf(dialogLeft, actBars?.left ?: 0).toDp()
+        }
+        val rightInsetDp = with(density) {
+            maxOf(dialogRight, actBars?.right ?: 0).toDp()
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = leftInsetDp + horizontalPadding,
+                    end = rightInsetDp + horizontalPadding,
+                    top = topInsetDp + verticalPadding,
+                    bottom = bottomInsetDp + verticalPadding
+                )
+                .let { mod ->
+                    if (dismissOnClickOutside) {
+                        mod.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismissRequest
+                        )
+                    } else mod
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            var cardMod: Modifier = Modifier.fillMaxWidth()
+            if (maxHeightFraction != null) cardMod = cardMod.fillMaxHeight(maxHeightFraction)
+            if (maxHeightDp != null) cardMod = cardMod.heightIn(max = maxHeightDp)
+            Surface(
+                modifier = cardMod.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+                shape = RoundedCornerShape(24.dp),
+                color = AppColors.Card
+            ) {
+                content()
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -187,15 +309,7 @@ fun DropdownField(
     }
 
     if (showSheet) {
-        Dialog(
-            onDismissRequest = { showSheet = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = 40.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = AppColors.Card
-            ) {
+        SafeModalDialog(onDismissRequest = { showSheet = false }, horizontalPadding = 24.dp, verticalPadding = 40.dp) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -259,7 +373,6 @@ fun DropdownField(
                     }
                 }
             }
-        }
     }
 }
 
@@ -275,15 +388,7 @@ fun AddCustomCategoryDialog(
     var icon by remember { mutableStateOf(if (txType == "수입") "💰" else "🏷️") }
     var errorMsg by remember { mutableStateOf("") }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(24.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss, horizontalPadding = 24.dp, verticalPadding = 24.dp) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("새 카테고리 추가", fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
@@ -334,7 +439,6 @@ fun AddCustomCategoryDialog(
                 ) { Text("추가하기", fontWeight = FontWeight.SemiBold) }
             }
         }
-    }
 }
 
 @Composable
@@ -399,15 +503,7 @@ fun TxEditDialog(
         (merchant.trim() != initial.merchant.trim() || category != initial.category || txType != initial.txType || budgetType != initial.budgetType) &&
         initial.merchant.trim().length >= 2
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss) {
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -774,7 +870,6 @@ fun TxEditDialog(
                 }
             }
         }
-    }
 
     if (showAddCat) {
         AddCustomCategoryDialog(
@@ -969,8 +1064,7 @@ fun SavingsEditDialog(
         )
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Surface(modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp), shape = RoundedCornerShape(24.dp), color = AppColors.Card) {
+    SafeModalDialog(onDismissRequest = onDismiss) {
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (locked) "계좌 (조회 전용)" else if (isEdit) "계좌 수정" else "새 계좌 추가", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -1173,7 +1267,6 @@ fun SavingsEditDialog(
                 }
             }
         }
-    }
 
     if (showDeleteConfirm && initial != null) {
         ConfirmDeleteDialog(
@@ -1195,15 +1288,7 @@ fun MonthlySavingGoalDialog(
     var input by remember { mutableStateOf(if (currentGoal > 0L) currentGoal.toString() else "") }
     val mm = month.substringAfter("-").toIntOrNull() ?: 12
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(24.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss, horizontalPadding = 24.dp, verticalPadding = 24.dp) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("${mm}월 저축 목표 설정", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -1240,7 +1325,6 @@ fun MonthlySavingGoalDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -1253,15 +1337,7 @@ fun ExcludedKeywordsDialog(
     var kwInput by remember { mutableStateOf("") }
     var noteInput by remember { mutableStateOf("") }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1325,7 +1401,6 @@ fun ExcludedKeywordsDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -1357,15 +1432,7 @@ fun MonthlyBudgetDialog(
     val yyyy = month.substringBefore("-")
     var errorMsg by remember { mutableStateOf("") }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().fillMaxHeight(0.88f).padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss, maxHeightFraction = 0.88f) {
             Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1469,7 +1536,6 @@ fun MonthlyBudgetDialog(
                 ) { Text("목표 예산 저장하기", fontWeight = FontWeight.Bold) }
             }
         }
-    }
 }
 
 @Composable
@@ -1490,15 +1556,7 @@ fun FixedExpenseEditDialog(
     var errorMsg by remember { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1618,7 +1676,6 @@ fun FixedExpenseEditDialog(
                 }
             }
         }
-    }
 
     if (showDeleteConfirm && initial != null) {
         ConfirmDeleteDialog(
@@ -1662,15 +1719,7 @@ fun SettingsManageDialog(
     var noteInput by remember { mutableStateOf("") }
     var showAddCat by remember { mutableStateOf(false) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().fillMaxHeight(0.88f).padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss, maxHeightFraction = 0.88f) {
             Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1956,7 +2005,6 @@ fun SettingsManageDialog(
                 }
             }
         }
-    }
 
     if (showAddCat) {
         AddCustomCategoryDialog(
@@ -1983,15 +2031,7 @@ fun PaymentMethodEditDialog(
     var methodType by remember { mutableStateOf(initial?.type ?: "신용") }
     var errorMsg by remember { mutableStateOf("") }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2043,7 +2083,6 @@ fun PaymentMethodEditDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -2062,15 +2101,7 @@ fun CategoryRuleEditDialog(
     var displayName by remember { mutableStateOf(initial?.displayName ?: "") }
     var errorMsg by remember { mutableStateOf("") }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2140,7 +2171,6 @@ fun CategoryRuleEditDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -2160,15 +2190,7 @@ fun AppUpdateDialog(
     val totMb = if (totalBytes > 0L) String.format("%.1f", totalBytes / (1024f * 1024f)) else "?"
     val pct = (progress * 100f).toInt()
 
-    Dialog(
-        onDismissRequest = { if (!isDownloading && !info.forceUpdate) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(22.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = { if (!isDownloading && !info.forceUpdate) onDismiss() }, horizontalPadding = 22.dp, verticalPadding = 22.dp) {
             Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2271,7 +2293,6 @@ fun AppUpdateDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -2294,15 +2315,7 @@ fun TxQuickActionDialog(
         else -> "-"
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(24.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss, horizontalPadding = 24.dp, verticalPadding = 24.dp) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -2326,7 +2339,6 @@ fun TxQuickActionDialog(
                 }
             }
         }
-    }
 
     if (showDeleteConfirm) {
         ConfirmDeleteDialog(
@@ -2372,15 +2384,7 @@ fun UnconfirmedTriageDialog(
     var autoLearn by remember { mutableStateOf(true) }
     var deletingItem by remember { mutableStateOf<TxItem?>(null) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().fillMaxHeight(0.84f).padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss, maxHeightFraction = 0.84f) {
             Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2518,7 +2522,6 @@ fun UnconfirmedTriageDialog(
                 }
             }
         }
-    }
 
     if (deletingItem != null) {
         val target = deletingItem!!
@@ -2540,15 +2543,7 @@ fun WhatsNewDialog(
     notes: String,
     onDismiss: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = true)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(24.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Card
-        ) {
+    SafeModalDialog(onDismissRequest = onDismiss, dismissOnClickOutside = true, horizontalPadding = 24.dp, verticalPadding = 24.dp) {
             Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("🎉 v$versionName 업데이트 완료", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Surface(color = AppColors.Bg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2568,5 +2563,4 @@ fun WhatsNewDialog(
                 ) { Text("확인", fontWeight = FontWeight.Bold) }
             }
         }
-    }
 }

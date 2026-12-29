@@ -6,8 +6,10 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -53,6 +55,16 @@ class MainActivity : ComponentActivity() {
     private val deepLinkTxId = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        )
         super.onCreate(savedInstanceState)
         cache = LocalCache(applicationContext)
         client = SupabaseClient(cache)
@@ -1436,7 +1448,7 @@ private fun LoginScreen(
         snackbarHost = { SnackbarHost(snackbarHost) }
     ) { padding ->
         Box(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp),
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(padding).padding(20.dp),
             contentAlignment = Alignment.Center
         ) {
             TossCard(contentPadding = PaddingValues(24.dp)) {

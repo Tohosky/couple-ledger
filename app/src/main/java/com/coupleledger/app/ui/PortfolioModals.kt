@@ -93,8 +93,7 @@ fun HoldingEditDialog(
     val normalizedTicker = LedgerConstants.normalizeTicker(ticker)
     val krTickerInvalid = market == "KR" && normalizedTicker.isNotEmpty() && !LedgerConstants.isValidKrTicker(normalizedTicker)
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Surface(modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp), shape = RoundedCornerShape(24.dp), color = AppColors.Card) {
+    SafeModalDialog(onDismissRequest = onDismiss) {
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (locked) "보유 종목 (조회 전용)" else if (isEdit) "보유 종목 수정" else "보유 종목 추가", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -320,7 +319,6 @@ fun HoldingEditDialog(
                 }
             }
         }
-    }
 
     if (showDeleteConfirm && initial != null) {
         ConfirmDeleteDialog("보유 종목 삭제", "'${initial.name}' 종목을 삭제할까요?", { showDeleteConfirm = false }) { showDeleteConfirm = false; onDelete(initial.id) }
@@ -374,8 +372,7 @@ fun ScreenshotImportDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Surface(modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(14.dp).heightIn(max = 650.dp), shape = RoundedCornerShape(24.dp), color = AppColors.Card) {
+    SafeModalDialog(onDismissRequest = onDismiss, horizontalPadding = 14.dp, verticalPadding = 14.dp, maxHeightDp = 650.dp) {
             Column(modifier = Modifier.padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("잔고 캡처 일괄 등록", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -454,7 +451,6 @@ fun ScreenshotImportDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -485,8 +481,7 @@ fun DividendEditDialog(
     val amtNative = amountStr.replace(",", "").toDoubleOrNull() ?: 0.0
     val krwAmt = (amtNative * (if (currency == "USD") usdKrwRate else 1.0)).roundToLong()
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Surface(modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp), shape = RoundedCornerShape(24.dp), color = AppColors.Card) {
+    SafeModalDialog(onDismissRequest = onDismiss) {
             Column(modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("배당 · 분배금 기록", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -539,7 +534,6 @@ fun DividendEditDialog(
                 ) { Text("배당 기록 저장", fontWeight = FontWeight.Bold) }
             }
         }
-    }
 }
 
 @Composable
@@ -555,8 +549,7 @@ fun InvNotifReviewDialog(
 ) {
     val otherRole = LedgerConstants.otherRole(activeRole)
     val editableAccounts = accounts.filter { it.owner != otherRole && LedgerConstants.isInvestAccount(it.accountType) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Surface(modifier = Modifier.fillMaxWidth().statusBarsPadding().navigationBarsPadding().imePadding().padding(14.dp).heightIn(max = 640.dp), shape = RoundedCornerShape(24.dp), color = AppColors.Card) {
+    SafeModalDialog(onDismissRequest = onDismiss, horizontalPadding = 14.dp, verticalPadding = 14.dp, maxHeightDp = 640.dp) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("투자 알림 확인 대기 (${items.size}건)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -655,7 +648,6 @@ fun InvNotifReviewDialog(
                 }
             }
         }
-    }
 }
 
 private fun stripTrailingZeros(v: Double): String {

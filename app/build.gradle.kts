@@ -24,8 +24,8 @@ android {
         applicationId = "com.coupleledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "3.7.2"
+        versionCode = 33
+        versionName = "3.7.3"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://fjuwzceabljxpchbftdu.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AAu_2ZQwICzP1LWqn_ivag_2KxQAISD\"")
@@ -33,7 +33,7 @@ android {
         buildConfigField(
             "String",
             "RELEASE_NOTES",
-            "\"• [미확인 알림 · 정기거래 버그 수정] 미확인 알림에서 수정하거나 '정기 거래' 등록 시 자동으로 확인 완료·고정지출 연결 처리되어 미확인 목록에서 즉시 사라지도록 개선\\n• [정기거래 중복 등록 방지] 이미 등록된 고정지출이면 중복 생성하지 않고 기존 항목에 연결 + 자동매칭 키워드 자동 저장\""
+            "\"• [갤럭시 S23 하단 3버튼 겹침 근본 수정] Android 15 모달 전체(19개)에 SafeModalDialog(decorFitsSystemWindows=false + 시스템바 실측 여백) 적용 — 3버튼·제스처·키보드 모두 겹침 없이 표시\""
         )
     }
 
