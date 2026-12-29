@@ -365,8 +365,10 @@
       }
       const [y, m] = state.month.split("-");
       const cf = computeCashFlow();
-      const expFixedTotal = state.data.fixed.filter(f => !/^\[(수입|이체)\]/.test(f.name)).length;
-      const unpaid = Math.max(0, expFixedTotal - cf.fixedDone);
+      const myOtherAllow = otherAllow(state.session.role);
+      const visFixed = state.data.fixed.filter(f => !/^\[(수입|이체)\]/.test(f.name) && f.budget_type !== myOtherAllow);
+      const visFixedDone = visFixed.filter(f => cf.paidIds.has(f.id) || (cf.linkedMap[f.id] || []).length > 0).length;
+      const unpaid = Math.max(0, visFixed.length - visFixedDone);
       const tabs = [
         ["dashboard", "📊 대시보드"],
         ["fixed", `📌 고정지출${unpaid > 0 ? ` (${unpaid})` : ""}`],
@@ -573,11 +575,25 @@
 
     function renderFixed(cf) {
       const m = Number(state.month.split("-")[1]);
+      const myOtherAllow = otherAllow(state.session.role);
       const sorted = [...state.data.fixed]
-        .filter(f => !/^\[(수입|이체)\]/.test(f.name))
+        .filter(f => !/^\[(수입|이체)\]/.test(f.name) && f.budget_type !== myOtherAllow)
         .sort((a, b) => (a.pay_day === 0 ? 99 : a.pay_day) - (b.pay_day === 0 ? 99 : b.pay_day));
       const logMap = Object.fromEntries(state.data.fixedLogs.map(l => [l.fixed_id, l]));
-      const pct = cf.fixedEff > 0 ? Math.min(100, Math.round(cf.fixedPaid * 100 / cf.fixedEff)) : 0;
+      let visFixedEff = 0, visFixedPaid = 0, visFixedDone = 0;
+      for (const f of sorted) {
+        const lts = cf.linkedMap[f.id] || [];
+        if (lts.length > 0) {
+          const act = lts.reduce((s, t) => s + Number(t.amount), 0);
+          visFixedEff += act; visFixedPaid += act; visFixedDone++;
+        } else if (logMap[f.id]) {
+          const amt = Number(f.amount);
+          visFixedEff += amt; visFixedPaid += amt; visFixedDone++;
+        } else {
+          visFixedEff += Number(f.amount);
+        }
+      }
+      const pct = visFixedEff > 0 ? Math.min(100, Math.round(visFixedPaid * 100 / visFixedEff)) : 0;
 
       return `
         <div class="space-y-5">
@@ -585,11 +601,12 @@
             <div class="space-y-1 flex-1 min-w-[260px]">
               <div class="flex items-center gap-2">
                 <h2 class="font-bold text-[17px]">${m}월 고정지출 · 정기결제</h2>
-                <span class="badge bg-[#E6F8F2] text-[#00A36C]">${cf.fixedDone} / ${sorted.length}건 완료</span>
+                <span class="badge bg-[#EBF3FE] text-[#3182F6]">공동 · ${esc(dRole(state.session.role))}</span>
+                <span class="badge bg-[#E6F8F2] text-[#00A36C]">${visFixedDone} / ${sorted.length}건 완료</span>
               </div>
               <div class="flex items-baseline gap-3">
-                <span class="text-2xl font-bold tnum">${won(cf.fixedPaid)}</span>
-                <span class="text-[13px] text-[#6B7684] tnum">전체 반영 ${won(cf.fixedEff)}</span>
+                <span class="text-2xl font-bold tnum">${won(visFixedPaid)}</span>
+                <span class="text-[13px] text-[#6B7684] tnum">전체 반영 ${won(visFixedEff)}</span>
               </div>
               <div class="h-2 rounded-full bg-[#EEF1F5] overflow-hidden max-w-md"><div class="h-full bg-[#00B87C]" style="width:${pct}%"></div></div>
             </div>
