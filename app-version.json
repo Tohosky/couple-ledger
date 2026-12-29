@@ -1,9 +1,9 @@
 {
-    "versionCode":  30,
-    "versionName":  "3.7.0",
-    "apkUrl":  "https://github.com/Tohosky/couple-ledger/releases/download/v3.7.0/couple-ledger-release.apk",
-    "sha256":  "dc1f4d1a896f1244d103416cbd41ba5acc807d0f93b31304c88cfc9d8fa35d58",
-    "notes":  "• [인천e음 · 이음카드 자동입력] 이음카드/코나카드 결제 알림 자동인식(캐시백 금액 제외) 및 우리은행 충전 출금 → 이체(인천이음카드 충전) 자동 분류\n• [하단 버튼 잘림 해결] 갤럭시 S23 등 3버튼 내비게이션 환경에서 모든 팝업의 저장/삭제 버튼이 잘리지 않도록 안전 여백·상단/하단 고정 푸터 적용\n• [페이↔카드 양방향 중복 병합] 네이버페이·토스·카카오페이 알림과 카드사 알림이 순서 무관하게 들어와도 실제 가맹점명과 실제 카드명으로 자동 병합\n• [불필요 알림 차단 \u0026 투자 개선] 포인트 뽑기·주가 목표 알림 차단, 한국투자 자동매수(/)·업비트/빗썸 코인 체결 인식, 종목 검색 거래소 배지·시장별 우선검색 지원",
-    "force":  false,
-    "updatedAt":  "2026-12-29T07:24:33.1181433Z"
+  "versionCode": 31,
+  "versionName": "3.7.1",
+  "apkUrl": "https://github.com/Tohosky/couple-ledger/releases/download/v3.7.1/couple-ledger-release.apk",
+  "sha256": "07ebf48c79a5c967470e022e15e1577a9b9210c9d2a8057baf4b7a640b0d6f53",
+  "notes": "• [홈 최근 거래 내역 개인화] 홈 화면 최근 거래 내역에서 로그인한 본인(희찬/지혜) 거래만 깔끔하게 표시 (공동·상대방 전체 내역은 '내역' 탭에서 확인)",
+  "force": false,
+  "updatedAt": "2026-12-29T07:45:44.795034Z"
 }
