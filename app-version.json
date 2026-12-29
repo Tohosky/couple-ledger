@@ -1,9 +1,9 @@
 {
-  "versionCode": 32,
-  "versionName": "3.7.2",
-  "apkUrl": "https://github.com/Tohosky/couple-ledger/releases/download/v3.7.2/couple-ledger-release.apk",
-  "sha256": "417c595824927e2dd97017830c2bf1d4dd7e362f1776a658d1c57ee7dbe3f511",
-  "notes": "• [미확인 알림 · 정기거래 버그 수정] 미확인 알림에서 수정하거나 '정기 거래' 등록 시 자동으로 확인 완료·고정지출 연결 처리되어 미확인 목록에서 즉시 사라지도록 개선\n• [정기거래 중복 등록 방지] 이미 등록된 고정지출이면 중복 생성하지 않고 기존 항목에 연결 + 자동매칭 키워드 자동 저장",
+  "versionCode": 33,
+  "versionName": "3.7.3",
+  "apkUrl": "https://github.com/Tohosky/couple-ledger/releases/download/v3.7.3/couple-ledger-release.apk",
+  "sha256": "53c98bfd53d9cc19e03e3abf3ab4c1e0f04b30e1206992a44c79d9b397afcf9d",
+  "notes": "• [갤럭시 S23 하단 3버튼 겹침 근본 수정] Android 15 모달 전체(19개)에 SafeModalDialog(decorFitsSystemWindows=false + 시스템바 실측 여백) 적용 — 3버튼·제스처·키보드 모두 겹침 없이 표시",
   "force": false,
-  "updatedAt": "2026-12-29T07:56:17.639127Z"
+  "updatedAt": "2026-12-29T10:39:21.694749Z"
 }
