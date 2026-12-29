@@ -1,9 +1,9 @@
 {
-  "versionCode": 34,
-  "versionName": "3.7.4",
-  "apkUrl": "https://github.com/Tohosky/couple-ledger/releases/download/v3.7.4/couple-ledger-release.apk",
-  "sha256": "a906e369c8e753ffc4dc670d2d24374409fbdbbdde75e835b36ae69b61f93784",
-  "notes": "• [고정지출 3탭 분리] 전체 / 희찬 / 지혜 전환 칩 추가 (기본: 본인 등록 항목만 표시, 미납 배지도 본인 기준)\n• [검색 초기화 개선] 탭 이동 시 거래 검색어 자동 초기화 + 검색창 ✕ 지우기 버튼 추가",
+  "versionCode": 35,
+  "versionName": "3.7.5",
+  "apkUrl": "https://github.com/Tohosky/couple-ledger/releases/download/v3.7.5/couple-ledger-release.apk",
+  "sha256": "8e2f3c9f965507a05c73f1b2711dfc0206710c2b6f79528d91de0c34cc798362",
+  "notes": "• [모달 하단 잘림·3버튼 겹침 재수정] currentWindowMetrics + 실시간 Inset 리스너 + 투명 전체화면 Dialog 윈도우 + 하단 최소 안전 여백 강화 (갤럭시 S23 3버튼 · S25 울트라 제스처 모두 대응)",
   "force": false,
-  "updatedAt": "2026-12-29T11:48:59.635983Z"
+  "updatedAt": "2026-12-29T11:56:37.589459Z"
 }
