@@ -410,6 +410,7 @@
             renderSettings()}
         </main>
       `;
+      disableAutofill(app);
     }
 
     function renderLogin() {
@@ -1296,12 +1297,27 @@
     }
 
     // ---------- Modal Helpers ----------
+    function disableAutofill(root) {
+      if (!root) return;
+      root.querySelectorAll("form").forEach(f => f.setAttribute("autocomplete", "off"));
+      root.querySelectorAll("input").forEach(inp => {
+        const t = (inp.getAttribute("type") || "text").toLowerCase();
+        if (["password", "checkbox", "radio", "file", "hidden", "submit", "button"].includes(t)) return;
+        inp.setAttribute("autocomplete", "off");
+        inp.setAttribute("autocorrect", "off");
+        inp.setAttribute("spellcheck", "false");
+        inp.setAttribute("data-lpignore", "true");
+        inp.setAttribute("name", `cl_${inp.id || "f"}_${Math.random().toString(36).slice(2, 7)}`);
+      });
+    }
     function showModal(html) {
-      document.getElementById("modalRoot").innerHTML = `
+      const root = document.getElementById("modalRoot");
+      root.innerHTML = `
         <div class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <div class="card w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-2xl">${html}</div>
         </div>
       `;
+      disableAutofill(root);
     }
     function onSearchInput(field, el) {
       const pos = el.selectionStart || 0;
