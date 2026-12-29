@@ -1,0 +1,6 @@
+# Copy this file to `local.properties` (gitignored) and fill in your signing credentials.
+sdk.dir=C:\\path\\to\\android-sdk
+cl.keystore.file=../release.keystore
+cl.keystore.pass=YOUR_KEYSTORE_PASSWORD
+cl.key.alias=YOUR_KEY_ALIAS
+cl.key.pass=YOUR_KEY_PASSWORD

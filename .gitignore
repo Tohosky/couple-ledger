@@ -1,0 +1,34 @@
+# Build & local config
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Secrets & signing keys (NEVER commit)
+local.properties
+release.keystore
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+
+# Build outputs (APKs are published via Tohosky/couple-ledger GitHub Releases)
+*.apk
+*.aab
+*.idsig
+*.ap_
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,265 @@
+name: Build & Publish Android Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+    inputs:
+      force_republish:
+        description: "이미 배포된 버전이어도 APK/app-version.json 다시 덮어쓰기"
+        required: false
+        type: boolean
+        default: false
+      force_update:
+        description: "강제 업데이트 플래그(force: true) 설정"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Extract version and release notes
+        id: meta
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+
+          gradle_text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m_code = re.search(r'\bversionCode\s*=\s*(\d+)', gradle_text)
+          m_name = re.search(r'\bversionName\s*=\s*"([^"]+)"', gradle_text)
+          if not m_code or not m_name:
+              raise SystemExit("Could not find versionCode/versionName in app/build.gradle.kts")
+
+          ver_code = m_code.group(1)
+          ver_name = m_name.group(1).lstrip("vV")
+          tag = f"v{ver_name}"
+
+          m_notes = re.search(
+              r'buildConfigField\s*\(\s*"String"\s*,\s*"RELEASE_NOTES"\s*,\s*"((?:\\.|[^"\\])*)"\s*\)',
+              gradle_text,
+              flags=re.DOTALL,
+          )
+          notes = "기능 개선 및 버그 수정"
+          if m_notes:
+              raw_kotlin = m_notes.group(1)
+              s = raw_kotlin.replace(r'\"', '"').replace(r'\\', '\\')
+              if s.startswith('"') and s.endswith('"') and len(s) >= 2:
+                  s = s[1:-1]
+              notes = s.replace(r'\n', '\n').replace(r'\"', '"').strip() or notes
+
+          pathlib.Path("/tmp/release_notes.txt").write_text(notes, encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version_code={ver_code}\n")
+              out.write(f"version_name={ver_name}\n")
+              out.write(f"tag={tag}\n")
+
+          print(f"Extracted tag={tag} versionCode={ver_code} notes_len={len(notes)}")
+          PY
+
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ERROR: KEYSTORE_BASE64 secret is empty" >&2
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/release.keystore"
+          echo "Decoded keystore ($(wc -c < "$GITHUB_WORKSPACE/release.keystore") bytes)"
+
+      - name: Build signed release APK
+        env:
+          CL_KEYSTORE_FILE: ${{ github.workspace }}/release.keystore
+          CL_KEYSTORE_PASS: ${{ secrets.CL_KEYSTORE_PASS }}
+          CL_KEY_ALIAS: ${{ secrets.CL_KEY_ALIAS }}
+          CL_KEY_PASS: ${{ secrets.CL_KEY_PASS }}
+          CL_COUPLE_NAMES: ${{ secrets.CL_COUPLE_NAMES }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: couple-ledger-${{ steps.meta.outputs.tag }}-release
+          path: app/build/outputs/apk/release/app-release.apk
+          retention-days: 14
+
+      - name: Publish OTA release to ${{ github.repository }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_FULL: ${{ github.repository }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          FORCE_REPUBLISH: ${{ github.event.inputs.force_republish || 'false' }}
+          FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
+        run: |
+          python3 - <<'PY'
+          import base64, datetime, hashlib, json, os, pathlib, urllib.error, urllib.request
+
+          token = os.environ.get("GITHUB_TOKEN", "").strip()
+          if not token:
+              raise SystemExit("ERROR: GITHUB_TOKEN is empty")
+
+          repo_full = os.environ["REPO_FULL"]
+          tag = os.environ["TAG"]
+          ver_name = os.environ["VERSION_NAME"]
+          ver_code = int(os.environ["VERSION_CODE"])
+          force_republish = os.environ.get("FORCE_REPUBLISH", "false").lower() == "true"
+          force_update = os.environ.get("FORCE_UPDATE", "false").lower() == "true"
+          asset_name = "couple-ledger-release.apk"
+          apk_path = pathlib.Path("app/build/outputs/apk/release/app-release.apk")
+          notes = pathlib.Path("/tmp/release_notes.txt").read_text(encoding="utf-8")
+          summary_path = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "CoupleLedger-Actions",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def api_req(url, method="GET", data=None, content_type=None):
+              h = dict(headers)
+              if content_type:
+                  h["Content-Type"] = content_type
+              req = urllib.request.Request(url, data=data, headers=h, method=method)
+              with urllib.request.urlopen(req, timeout=180) as r:
+                  raw = r.read()
+                  return r.status, (json.loads(raw.decode("utf-8")) if raw else None)
+
+          release = None
+          try:
+              _, release = api_req(f"https://api.github.com/repos/{repo_full}/releases/tags/{tag}")
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  raise
+
+          if release is not None and not force_republish:
+              msg = (
+                  f"### ✅ 빌드·서명 검증 성공 (`{tag}` / versionCode `{ver_code}`)\n\n"
+                  f"`{repo_full}`에 **`{tag}`** 릴리스가 이미 배포되어 있어 OTA 업로드는 건너뛰었습니다.\n"
+                  f"새 버전을 배포하려면 `app/build.gradle.kts`의 `versionCode`/`versionName`을 올리고 `main`에 push 하세요.\n"
+              )
+              print(f"Release {tag} already exists on {repo_full}; skipping publish (force_republish=false).")
+              with summary_path.open("a", encoding="utf-8") as sf:
+                  sf.write(msg)
+              raise SystemExit(0)
+
+          if release is None:
+              body = json.dumps({
+                  "tag_name": tag,
+                  "name": f"우리집 자동 가계부 {tag}",
+                  "body": notes,
+                  "draft": False,
+                  "prerelease": False,
+              }).encode("utf-8")
+              _, release = api_req(
+                  f"https://api.github.com/repos/{repo_full}/releases",
+                  method="POST",
+                  data=body,
+                  content_type="application/json; charset=utf-8",
+              )
+              print(f"Created release {tag} (id={release['id']})")
+          else:
+              print(f"Republishing existing release {tag} (id={release['id']})")
+              for a in release.get("assets", []):
+                  if a.get("name") == asset_name:
+                      api_req(
+                          f"https://api.github.com/repos/{repo_full}/releases/assets/{a['id']}",
+                          method="DELETE",
+                      )
+                      print(f"Deleted existing asset {asset_name}")
+
+          apk_bytes = apk_path.read_bytes()
+          apk_sha256 = hashlib.sha256(apk_bytes).hexdigest().lower()
+
+          upload_url = f"https://uploads.github.com/repos/{repo_full}/releases/{release['id']}/assets?name={asset_name}"
+          _, asset = api_req(
+              upload_url,
+              method="POST",
+              data=apk_bytes,
+              content_type="application/vnd.android.package-archive",
+          )
+          apk_url = asset["browser_download_url"]
+          print(f"Uploaded {asset_name} ({len(apk_bytes)} bytes) -> {apk_url}")
+
+          existing_sha = None
+          try:
+              _, existing_file = api_req(f"https://api.github.com/repos/{repo_full}/contents/app-version.json?ref=main")
+              existing_sha = existing_file.get("sha")
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  raise
+
+          ver_obj = {
+              "versionCode": ver_code,
+              "versionName": ver_name,
+              "apkUrl": apk_url,
+              "sha256": apk_sha256,
+              "notes": notes,
+              "force": force_update,
+              "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+          }
+          ver_b64 = base64.b64encode(json.dumps(ver_obj, ensure_ascii=False, indent=2).encode("utf-8")).decode("ascii")
+          put_payload = {
+              "message": f"chore: update app-version.json to {tag} [skip ci]",
+              "content": ver_b64,
+              "branch": "main",
+          }
+          if existing_sha:
+              put_payload["sha"] = existing_sha
+
+          api_req(
+              f"https://api.github.com/repos/{repo_full}/contents/app-version.json",
+              method="PUT",
+              data=json.dumps(put_payload).encode("utf-8"),
+              content_type="application/json; charset=utf-8",
+          )
+          print(f"Updated app-version.json to {tag} (versionCode={ver_code})")
+
+          with summary_path.open("a", encoding="utf-8") as sf:
+              sf.write(
+                  f"### 🚀 `{tag}` (versionCode `{ver_code}`) OTA 배포 완료\n\n"
+                  f"- APK: {apk_url}\n"
+                  f"- 크기: `{len(apk_bytes):,}` bytes\n"
+                  f"- SHA-256: `{apk_sha256}`\n"
+                  f"- 강제 업데이트: `{force_update}`\n"
+              )
+          PY
+
+      - name: Cleanup keystore and temp files
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/release.keystore" /tmp/release_notes.txt
