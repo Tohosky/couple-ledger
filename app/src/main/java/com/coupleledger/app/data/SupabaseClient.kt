@@ -206,6 +206,7 @@ class SupabaseClient(private val cache: LocalCache) {
             nowYm.toString()
         }
         val selYm = YearMonth.parse(selYmStr)
+        val prevYmStr = selYm.minusMonths(1).toString()
         val trendStartYm = selYm.minusMonths(5).toString()
 
         // Parallel queries to Supabase (200~300ms total!)
@@ -234,8 +235,9 @@ class SupabaseClient(private val cache: LocalCache) {
             getJsonArray("category_rules?select=*&order=id.asc", session.accessToken)
         }
         val flDeferred = async(Dispatchers.IO) {
-            val encM = URLEncoder.encode(selYmStr, "UTF-8")
-            getJsonArray("fixed_expense_logs?select=*&month=eq.$encM", session.accessToken)
+            val encSel = URLEncoder.encode(selYmStr, "UTF-8")
+            val encPrev = URLEncoder.encode(prevYmStr, "UTF-8")
+            getJsonArray("fixed_expense_logs?select=*&month=in.($encSel,$encPrev)", session.accessToken)
         }
         val rlDeferred = async(Dispatchers.IO) {
             val encRole = URLEncoder.encode(session.role, "UTF-8")
@@ -312,11 +314,19 @@ class SupabaseClient(private val cache: LocalCache) {
         val otherAllow = LedgerConstants.otherAllowance(session.role)
         val unconfirmed = allTx.filter { it.confirmStatus == "미확인" && it.user == session.role && it.budgetType != otherAllow }
         val monthTx = allTx.filter { it.month == selYmStr }
+        val prevMonthTx = allTx.filter { it.month == prevYmStr }
         val selYearPrefix = selYmStr.take(4) + "-"
         val yearlySavedByAccount = mutableMapOf<String, Long>()
+        val cumulativeSavedByAccount = mutableMapOf<String, Long>()
         for (t in allTx) {
-            if (t.txType == "저축" && t.month.startsWith(selYearPrefix) && t.linkedSavingsId.isNotEmpty()) {
-                yearlySavedByAccount[t.linkedSavingsId] = (yearlySavedByAccount[t.linkedSavingsId] ?: 0L) + t.amount
+            if (t.txType == "저축" && t.linkedSavingsId.isNotEmpty()) {
+                val txYear = t.month.take(4).toIntOrNull()
+                if (txYear != null && txYear <= selYm.year) {
+                    cumulativeSavedByAccount[t.linkedSavingsId] = (cumulativeSavedByAccount[t.linkedSavingsId] ?: 0L) + t.amount
+                }
+                if (t.month.startsWith(selYearPrefix)) {
+                    yearlySavedByAccount[t.linkedSavingsId] = (yearlySavedByAccount[t.linkedSavingsId] ?: 0L) + t.amount
+                }
             }
         }
         val fixed = List(fArr.length()) { i ->
@@ -333,15 +343,41 @@ class SupabaseClient(private val cache: LocalCache) {
                 owner = o.optString("owner", if (o.optString("budget_type") == "아내용돈") "아내" else "남편")
             )
         }
-        val prevYmStr = selYm.minusMonths(1).toString()
+        val mmDdFmt = DateTimeFormatter.ofPattern("MM/dd").withZone(kstZone)
+        val mmDdTimeFmt = DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(kstZone)
+        val allFixedLogs = List(flArr.length()) { i ->
+            val o = flArr.getJSONObject(i)
+            val paidLbl = runCatching { mmDdFmt.format(Instant.parse(o.getString("paid_at"))) }.getOrDefault("")
+            FixedExpenseLog(
+                fixedId = o.getString("fixed_id"),
+                month = o.getString("month"),
+                txId = if (o.isNull("tx_id")) "" else o.optString("tx_id", ""),
+                source = o.optString("source", "수동"),
+                paidAtLabel = paidLbl
+            )
+        }
+        val fixedLogs = allFixedLogs.filter { it.month == selYmStr }
+        val prevFixedLogs = allFixedLogs.filter { it.month == prevYmStr }
+
         val fixedCatById = fixed.associate { it.id to LedgerConstants.inferFixedCategory(it.name, it.matchKeywords) }
         val prevMonthSpentByCat = mutableMapOf<String, Long>()
-        for (t in allTx) {
-            if (t.month == prevYmStr && t.budgetType == "공동" && t.txType == "지출") {
+        val prevLinkedFixedIds = mutableSetOf<String>()
+        for (t in prevMonthTx) {
+            if (t.budgetType == "공동" && t.txType == "지출") {
+                if (t.linkedFixedId.isNotEmpty()) prevLinkedFixedIds.add(t.linkedFixedId)
                 val cat = if (t.category == "고정지출" && t.linkedFixedId.isNotEmpty()) {
                     fixedCatById[t.linkedFixedId] ?: t.category
                 } else t.category
                 prevMonthSpentByCat[cat] = (prevMonthSpentByCat[cat] ?: 0L) + t.amount
+            }
+        }
+        val prevPaidIds = prevFixedLogs.map { it.fixedId }.toSet()
+        for (fx in fixed) {
+            if (fx.budgetType == "공동" && !Regex("^\\[(수입|이체)\\]").containsMatchIn(fx.name) &&
+                !prevLinkedFixedIds.contains(fx.id) && prevPaidIds.contains(fx.id)
+            ) {
+                val cat = fixedCatById[fx.id] ?: "여행·취미·기타"
+                prevMonthSpentByCat[cat] = (prevMonthSpentByCat[cat] ?: 0L) + fx.amount
             }
         }
 
@@ -363,7 +399,8 @@ class SupabaseClient(private val cache: LocalCache) {
         }
         var monthBudgets = allBudgets.filter { it.month == selYmStr }
         if (monthBudgets.isEmpty() && allBudgets.isNotEmpty()) {
-            val fallbackMonth = allBudgets.maxOf { it.month }
+            val fallbackMonth = allBudgets.filter { it.month <= selYmStr }.maxOfOrNull { it.month }
+                ?: allBudgets.minOf { it.month }
             monthBudgets = allBudgets.filter { it.month == fallbackMonth }.map {
                 it.copy(month = selYmStr)
             }
@@ -414,19 +451,6 @@ class SupabaseClient(private val cache: LocalCache) {
                 category = o.optString("category", ""),
                 budgetOverride = o.optString("budget_override", ""),
                 displayName = o.optString("display_name", "")
-            )
-        }
-        val mmDdFmt = DateTimeFormatter.ofPattern("MM/dd").withZone(kstZone)
-        val mmDdTimeFmt = DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(kstZone)
-        val fixedLogs = List(flArr.length()) { i ->
-            val o = flArr.getJSONObject(i)
-            val paidLbl = runCatching { mmDdFmt.format(Instant.parse(o.getString("paid_at"))) }.getOrDefault("")
-            FixedExpenseLog(
-                fixedId = o.getString("fixed_id"),
-                month = o.getString("month"),
-                txId = if (o.isNull("tx_id")) "" else o.optString("tx_id", ""),
-                source = o.optString("source", "수동"),
-                paidAtLabel = paidLbl
             )
         }
         val rawNotifLogs = List(rlArr.length()) { i ->
@@ -565,9 +589,12 @@ class SupabaseClient(private val cache: LocalCache) {
             categoryRules = categoryRules,
             fixedLogs = fixedLogs,
             prevMonthSpentByCat = prevMonthSpentByCat,
+            prevMonthTx = prevMonthTx,
+            prevFixedLogs = prevFixedLogs,
             rawNotifLogs = rawNotifLogs,
             customCategories = customCategories,
             yearlySavedByAccount = yearlySavedByAccount,
+            cumulativeSavedByAccount = cumulativeSavedByAccount,
             holdings = holdings,
             snapshots = snapshots,
             dividends = dividends,
@@ -585,9 +612,15 @@ class SupabaseClient(private val cache: LocalCache) {
         fixedExpenses: List<FixedExpense>,
         ignoredKeys: Set<String>
     ): List<RecurringCandidate> {
-        val fixedKeys = fixedExpenses.mapNotNull { f ->
-            NotificationParser.normalizeMerchantKey(f.name).replace(Regex("^(수입|이체)"), "").takeIf { it.isNotEmpty() }
-        }
+        val fixedKeys = fixedExpenses.flatMap { f ->
+            val fromName = listOfNotNull(
+                NotificationParser.normalizeMerchantKey(f.name).replace(Regex("^(수입|이체)"), "").takeIf { it.length >= 2 }
+            )
+            val fromKws = f.keywordList().mapNotNull { kw ->
+                NotificationParser.normalizeMerchantKey(kw.substringBefore("@")).takeIf { it.length >= 2 }
+            }
+            fromName + fromKws
+        }.distinct()
         data class Acc(
             val merchantKey: String,
             val merchant: String,
@@ -598,10 +631,14 @@ class SupabaseClient(private val cache: LocalCache) {
             var sumAmt: Long = 0L,
             var count: Int = 0,
             var typicalDay: Int = 1,
-            var lastDateStr: String = ""
+            var firstDateStr: String = "",
+            var lastDateStr: String = "",
+            val distinctDates: MutableSet<String> = mutableSetOf(),
+            val distinctMonths: MutableSet<String> = mutableSetOf()
         )
         val groups = linkedMapOf<String, Acc>()
         for (t in allTx) {
+            if (t.linkedFixedId.isNotEmpty()) continue
             val mKey = NotificationParser.normalizeMerchantKey(t.merchant)
             if (mKey.length < 2 || mKey in listOf("미확인가맹점", "수기입력", "미분류")) continue
             if (ignoredKeys.contains(mKey)) continue
@@ -613,13 +650,28 @@ class SupabaseClient(private val cache: LocalCache) {
             }
             acc.sumAmt += kotlin.math.abs(t.amount)
             acc.count += 1
-            if (t.dateStr > acc.lastDateStr) {
-                acc.lastDateStr = t.dateStr
-                acc.typicalDay = t.dateStr.split("-").getOrNull(2)?.toIntOrNull() ?: 1
+            if (t.dateStr.isNotEmpty()) {
+                acc.distinctDates.add(t.dateStr)
+                acc.distinctMonths.add(t.month)
+                if (acc.firstDateStr.isEmpty() || t.dateStr < acc.firstDateStr) acc.firstDateStr = t.dateStr
+                if (t.dateStr > acc.lastDateStr) {
+                    acc.lastDateStr = t.dateStr
+                    acc.typicalDay = t.dateStr.split("-").getOrNull(2)?.toIntOrNull() ?: 1
+                }
             }
         }
         return groups.values
-            .filter { it.count >= 2 && it.sumAmt > 0L }
+            .filter { acc ->
+                if (acc.distinctDates.size < 2 || acc.sumAmt <= 0L) return@filter false
+                if (acc.distinctMonths.size >= 2) return@filter true
+                val daySpan = runCatching {
+                    java.time.temporal.ChronoUnit.DAYS.between(
+                        java.time.LocalDate.parse(acc.firstDateStr),
+                        java.time.LocalDate.parse(acc.lastDateStr)
+                    )
+                }.getOrDefault(0L)
+                daySpan >= 7L
+            }
             .map {
                 RecurringCandidate(
                     merchantKey = it.merchantKey,
@@ -666,11 +718,18 @@ class SupabaseClient(private val cache: LocalCache) {
         if (resolvedFixedId.isEmpty() && txType == "지출" && amount > 0L) {
             runCatching {
                 val encM = URLEncoder.encode(month, "UTF-8")
-                val fxArr = getJsonArray("fixed_expenses?select=id,name,match_keywords", session.accessToken)
+                val fxArr = getJsonArray("fixed_expenses?select=id,name,match_keywords,budget_type,owner,payment_method,amount", session.accessToken)
                 val logArr = getJsonArray("fixed_expense_logs?select=fixed_id&month=eq.$encM", session.accessToken)
                 val doneIds = HashSet<String>()
                 for (i in 0 until logArr.length()) doneIds.add(logArr.getJSONObject(i).getString("fixed_id"))
-                resolvedFixedId = findMatchingFixedId(fxArr, "$merchant $memo $paymentMethod", kotlin.math.abs(amount), doneIds)
+                resolvedFixedId = findMatchingFixedId(
+                    fxArr = fxArr,
+                    rawHay = "$merchant $memo $paymentMethod",
+                    txAmount = kotlin.math.abs(amount),
+                    alreadyDoneIds = doneIds,
+                    txRole = session.role,
+                    txPaymentMethod = paymentMethod
+                )
             }
         }
 
@@ -732,18 +791,22 @@ class SupabaseClient(private val cache: LocalCache) {
      * - "관리비"               -> matches keyword with ANY amount
      * - "비바리퍼블리카@5900"   -> matches keyword ONLY when abs(txAmount) == 5900
      * - "통신비@80000~5000"    -> matches keyword when abs(txAmount) within 80000 ± 5000
-     * Uses longest-keyword-first priority + ASCII word-boundary checks (so "KT" never matches "SKT").
-     * Skips fixed expenses already marked paid in the same month.
+     * Uses longest-keyword-first priority + ASCII word-boundary checks + owner/payment_method/amount tie-breaking.
+     * Skips [수입]/[이체] items, spouse personal allowances, and fixed expenses already marked paid in the same month.
      */
     private fun findMatchingFixedId(
         fxArr: JSONArray,
         rawHay: String,
         txAmount: Long,
-        alreadyDoneIds: Set<String> = emptySet()
+        alreadyDoneIds: Set<String> = emptySet(),
+        txRole: String = "",
+        txPaymentMethod: String = ""
     ): String {
         val hay = rawHay.lowercase().replace(Regex("\\s+"), "")
         if (hay.isEmpty()) return ""
         val absAmt = kotlin.math.abs(txAmount)
+        val pmCompact = txPaymentMethod.lowercase().replace(Regex("\\s+"), "")
+        val spouseAllow = if (txRole.isNotBlank()) LedgerConstants.otherAllowance(txRole) else ""
 
         data class MatchCandidate(val id: String, val specificity: Int)
         val matches = mutableListOf<MatchCandidate>()
@@ -752,6 +815,25 @@ class SupabaseClient(private val cache: LocalCache) {
             val o = fxArr.getJSONObject(i)
             val id = o.getString("id")
             if (alreadyDoneIds.contains(id)) continue
+
+            val fxName = o.optString("name", "")
+            if (Regex("^\\[(수입|이체)\\]").containsMatchIn(fxName)) continue
+            val fxBudget = o.optString("budget_type", "")
+            if (spouseAllow.isNotEmpty() && fxBudget == spouseAllow) continue
+
+            val fxOwner = o.optString("owner", "")
+            val fxPmCompact = o.optString("payment_method", "").lowercase().replace(Regex("\\s+"), "")
+            val fxAmt = o.optLong("amount", 0L)
+            var contextBonus = 0
+            if (txRole.isNotBlank() && fxOwner == txRole) contextBonus += 25
+            if (pmCompact.isNotEmpty() && fxPmCompact.isNotEmpty() &&
+                (pmCompact == fxPmCompact || pmCompact.contains(fxPmCompact) || fxPmCompact.contains(pmCompact))
+            ) contextBonus += 20
+            if (fxAmt > 0L) {
+                val diff = kotlin.math.abs(absAmt - fxAmt)
+                if (diff == 0L) contextBonus += 30
+                else if (diff <= maxOf(1000L, (fxAmt * 0.05).toLong())) contextBonus += 15
+            }
 
             val kwRaw = o.optString("match_keywords", "")
             val tokens = kwRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
@@ -766,27 +848,27 @@ class SupabaseClient(private val cache: LocalCache) {
                             val target = amtSpec.substringBefore('~').toLongOrNull() ?: continue
                             val tol = amtSpec.substringAfter('~').toLongOrNull() ?: 0L
                             if (kotlin.math.abs(absAmt - target) <= tol) {
-                                matches.add(MatchCandidate(id, kwPart.length * 10 + 50))
+                                matches.add(MatchCandidate(id, kwPart.length * 10 + 50 + contextBonus))
                             }
                         } else {
                             val target = amtSpec.toLongOrNull() ?: continue
                             if (absAmt == target) {
-                                matches.add(MatchCandidate(id, kwPart.length * 10 + 100))
+                                matches.add(MatchCandidate(id, kwPart.length * 10 + 100 + contextBonus))
                             }
                         }
                     } else {
                         val kwPart = rawTok.lowercase().replace(Regex("\\s+"), "")
                         if (matchesFixedKeyword(rawHay, hay, kwPart)) {
-                            matches.add(MatchCandidate(id, kwPart.length * 10))
+                            matches.add(MatchCandidate(id, kwPart.length * 10 + contextBonus))
                         }
                     }
                 }
             } else {
-                val cleanName = o.getString("name")
+                val cleanName = fxName
                     .replace(Regex("^\\[(수입|이체|지출|저축)\\]\\s*"), "")
                     .trim().lowercase().replace(Regex("\\s+"), "")
                 if (matchesFixedKeyword(rawHay, hay, cleanName)) {
-                    matches.add(MatchCandidate(id, cleanName.length * 10))
+                    matches.add(MatchCandidate(id, cleanName.length * 10 + contextBonus))
                 }
             }
         }
@@ -905,10 +987,10 @@ class SupabaseClient(private val cache: LocalCache) {
                         deleteRest("fixed_expense_logs?tx_id=eq.$encoded", session.accessToken)
                     }
                 }
-                if (newType == "지출" && newFixed.isNotEmpty() && newMonth.isNotEmpty()) {
-                    runCatching {
-                        upsertFixedExpenseLog(newFixed, newMonth, id, "수동연결", session.accessToken)
-                    }
+            }
+            if (newType == "지출" && newFixed.isNotEmpty() && newMonth.isNotEmpty()) {
+                runCatching {
+                    upsertFixedExpenseLog(newFixed, newMonth, id, "수동연결", session.accessToken)
                 }
             }
 
@@ -925,6 +1007,15 @@ class SupabaseClient(private val cache: LocalCache) {
                     if (newEffSav.isNotEmpty()) {
                         runCatching { adjustSavingsCurrentValue(newEffSav, newAmt, session.accessToken) }
                     }
+                }
+            }
+        } else {
+            val newType = patch["tx_type"]?.toString().orEmpty()
+            val newFixed = patch["linked_fixed_id"]?.let { if (it == JSONObject.NULL) "" else it.toString() }.orEmpty()
+            val newMonth = patch["month"]?.toString().orEmpty()
+            if ((newType.isEmpty() || newType == "지출") && newFixed.isNotEmpty() && newMonth.isNotEmpty()) {
+                runCatching {
+                    upsertFixedExpenseLog(newFixed, newMonth, id, "수동연결", session.accessToken)
                 }
             }
         }
@@ -1964,36 +2055,53 @@ class SupabaseClient(private val cache: LocalCache) {
         amount: Long,
         paymentMethod: String,
         category: String,
-        matchKeyword: String = ""
-    ): Pair<String, Boolean> = withContext(Dispatchers.IO) {
+        matchKeyword: String = "",
+        sourceTxId: String? = null,
+        sourceMonth: String = "",
+        sourceMerchantKey: String = ""
+    ): Triple<String, Boolean, String> = withContext(Dispatchers.IO) {
         val session = ensureValidSession()
         val rawName = name.trim().take(34)
+        val absAmt = kotlin.math.abs(amount)
         val kwKey = NotificationParser.normalizeMerchantKey(rawName)
-        val matchKw = matchKeyword.trim().ifEmpty { rawName }
-        val matchKwNorm = NotificationParser.normalizeMerchantKey(matchKw)
+        val matchKwBase = matchKeyword.trim().ifEmpty { rawName }
+        val matchKwNorm = NotificationParser.normalizeMerchantKey(matchKwBase)
         val sheetName = if (txType == "수입" || txType == "이체") "[$txType] $rawName" else rawName
 
-        // Deduplicate against existing fixed_expenses by normalized name or match_keywords
+        // Deduplicate against existing fixed_expenses respecting owner/budget and amount proximity
         val existingArr = runCatching {
-            getJsonArray("fixed_expenses?select=id,name,match_keywords", session.accessToken)
+            getJsonArray("fixed_expenses?select=id,name,match_keywords,owner,amount,budget_type", session.accessToken)
         }.getOrDefault(JSONArray())
         var matchedId: String? = null
         var matchedHasKeywords = false
+        var keywordCollidesWithOther = false
         for (i in 0 until existingArr.length()) {
             val row = existingArr.getJSONObject(i)
             val id = row.optString("id", "")
             val rowName = row.optString("name", "").replace(Regex("^\\[(수입|이체)\\]\\s*"), "").trim()
             val rowKey = NotificationParser.normalizeMerchantKey(rowName)
+            val rowOwner = row.optString("owner", "")
+            val rowBudget = row.optString("budget_type", "")
+            val rowAmt = row.optLong("amount", 0L)
             val rawKws = if (row.isNull("match_keywords")) "" else row.optString("match_keywords", "").trim()
             val kwHit = rawKws.split(",").map { it.substringBefore("@").trim() }.filter { it.isNotEmpty() }.any { k ->
                 val kn = NotificationParser.normalizeMerchantKey(k)
                 (kwKey.isNotEmpty() && kn == kwKey) || (matchKwNorm.isNotEmpty() && kn == matchKwNorm)
             }
-            if ((kwKey.isNotEmpty() && rowKey == kwKey) || kwHit) {
+            if (kwHit) keywordCollidesWithOther = true
+            val sameOwnerOrBudget = rowOwner == session.role || rowBudget == budgetType
+            val amtClose = rowAmt == 0L || absAmt == 0L || kotlin.math.abs(rowAmt - absAmt) <= maxOf(5000L, (rowAmt * 0.25).toLong())
+            if (sameOwnerOrBudget && ((kwKey.isNotEmpty() && rowKey == kwKey) || (kwHit && amtClose))) {
                 matchedId = id
                 matchedHasKeywords = rawKws.isNotEmpty()
                 break
             }
+        }
+
+        val resolvedMatchKw = if (matchedId == null && keywordCollidesWithOther && matchKwBase.isNotEmpty() && absAmt > 0L && !matchKwBase.contains("@")) {
+            "$matchKwBase@$absAmt"
+        } else {
+            matchKwBase
         }
 
         val fixedId: String
@@ -2001,11 +2109,11 @@ class SupabaseClient(private val cache: LocalCache) {
         if (!matchedId.isNullOrBlank()) {
             fixedId = matchedId
             alreadyExists = true
-            if (!matchedHasKeywords && matchKw.isNotEmpty()) {
+            if (!matchedHasKeywords && resolvedMatchKw.isNotEmpty()) {
                 runCatching {
                     patchRest(
                         "fixed_expenses?id=eq.${URLEncoder.encode(fixedId, "UTF-8")}",
-                        JSONObject().apply { put("match_keywords", matchKw) },
+                        JSONObject().apply { put("match_keywords", resolvedMatchKw) },
                         session.accessToken
                     )
                 }
@@ -2018,16 +2126,75 @@ class SupabaseClient(private val cache: LocalCache) {
                 put("name", sheetName)
                 put("budget_type", budgetType)
                 put("pay_day", payDay.coerceIn(1, 31))
-                put("amount", kotlin.math.abs(amount))
+                put("amount", absAmt)
                 put("payment_method", paymentMethod)
-                put("status", "완료")
+                put("status", "미납")
                 put("owner", session.role)
-                if (matchKw.isNotEmpty()) put("match_keywords", matchKw)
+                if (resolvedMatchKw.isNotEmpty()) put("match_keywords", resolvedMatchKw)
             }
             postRest("fixed_expenses", fxObj, session.accessToken)
         }
 
-        if (kwKey.isNotEmpty() && category.isNotBlank() && category != "미분류") {
+        val resolvedCat = if (txType == "지출" && (category.isBlank() || category == "미분류" || category == "고정지출")) {
+            LedgerConstants.inferFixedCategory(rawName, resolvedMatchKw)
+        } else {
+            category
+        }
+
+        var linkedTxId = ""
+        if (txType == "지출") {
+            val effMonth = sourceMonth.ifBlank { ymFmt.format(Instant.now()) }
+            if (!sourceTxId.isNullOrBlank()) {
+                runCatching {
+                    patchRest(
+                        "transactions?id=eq.${URLEncoder.encode(sourceTxId, "UTF-8")}",
+                        JSONObject().apply {
+                            put("linked_fixed_id", fixedId)
+                            put("confirm_status", "완료")
+                            if (resolvedCat.isNotBlank()) put("category", resolvedCat)
+                        },
+                        session.accessToken
+                    )
+                    upsertFixedExpenseLog(fixedId, effMonth, sourceTxId, "정기등록", session.accessToken)
+                    linkedTxId = sourceTxId
+                }
+            } else if (sourceMonth.isNotBlank()) {
+                runCatching {
+                    val encM = URLEncoder.encode(sourceMonth, "UTF-8")
+                    val encType = URLEncoder.encode("지출", "UTF-8")
+                    val otherAllow = LedgerConstants.otherAllowance(session.role)
+                    val candKey = sourceMerchantKey.ifBlank { kwKey }
+                    val txArr = getJsonArray(
+                        "transactions?select=id,merchant,category,month,linked_fixed_id,budget_type&month=eq.$encM&tx_type=eq.$encType&order=occurred_at.desc&limit=100",
+                        session.accessToken
+                    )
+                    for (i in 0 until txArr.length()) {
+                        val to = txArr.getJSONObject(i)
+                        val existingLink = if (to.isNull("linked_fixed_id")) "" else to.optString("linked_fixed_id", "")
+                        if (existingLink.isNotEmpty()) continue
+                        if (to.optString("budget_type", "") == otherAllow) continue
+                        val tKey = NotificationParser.normalizeMerchantKey(to.optString("merchant", ""))
+                        if (candKey.isNotEmpty() && (tKey == candKey || tKey.contains(candKey) || candKey.contains(tKey))) {
+                            val tid = to.getString("id")
+                            val tCat = to.optString("category", "미분류")
+                            val txPatch = JSONObject().apply {
+                                put("linked_fixed_id", fixedId)
+                                put("confirm_status", "완료")
+                                if ((tCat == "미분류" || tCat == "고정지출") && resolvedCat.isNotBlank()) {
+                                    put("category", resolvedCat)
+                                }
+                            }
+                            patchRest("transactions?id=eq.${URLEncoder.encode(tid, "UTF-8")}", txPatch, session.accessToken)
+                            upsertFixedExpenseLog(fixedId, sourceMonth, tid, "정기등록", session.accessToken)
+                            linkedTxId = tid
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        if (kwKey.isNotEmpty() && resolvedCat.isNotBlank() && resolvedCat != "미분류") {
             val rulesArr = getJsonArray("category_rules?select=keyword", session.accessToken)
             var exists = false
             for (i in 0 until rulesArr.length()) {
@@ -2041,13 +2208,13 @@ class SupabaseClient(private val cache: LocalCache) {
                     put("id", "RL_${UUID.randomUUID().toString().take(6)}")
                     put("keyword", rawName)
                     put("tx_type", txType)
-                    put("category", category)
+                    put("category", resolvedCat)
                     put("budget_override", budgetType)
                 }
                 postRest("category_rules", rObj, session.accessToken)
             }
         }
-        Pair(fixedId, alreadyExists)
+        Triple(fixedId, alreadyExists, linkedTxId)
     }
 
     suspend fun ignoreRecurringCandidate(merchantKey: String) = withContext(Dispatchers.IO) {
@@ -2197,9 +2364,12 @@ class SupabaseClient(private val cache: LocalCache) {
         val isMsgOrRelay = isRelayOnlyApp || pkg.lowercase().let {
             it.contains("kakao.talk") || it.contains("messaging")
         }
-        val sinceIso = Instant.ofEpochMilli(nowMs - 600_000L).toString()
+        val isDelayedCardMsg = pkg.lowercase().let { it.contains("kakao.talk") || it.contains("messaging") } &&
+            Regex("(?:하나|신한|국민|우리|삼성|현대|롯데|농협|KB|BC)\\s*카드").containsMatchIn("$title $body")
+        val dupLookbackMs = if (isDelayedCardMsg) 21_600_000L else 600_000L
+        val sinceIso = Instant.ofEpochMilli(nowMs - dupLookbackMs).toString()
         val dupCheck = getJsonArray(
-            "transactions?select=id,merchant,payment_method,category,confirm_status,occurred_at&member_role=eq.${URLEncoder.encode(validSession.role, "UTF-8")}&tx_type=eq.${URLEncoder.encode(parsed.txType, "UTF-8")}&amount=eq.${parsed.amount}&occurred_at=gte.${URLEncoder.encode(sinceIso, "UTF-8")}&limit=10",
+            "transactions?select=id,merchant,payment_method,category,confirm_status,occurred_at&member_role=eq.${URLEncoder.encode(validSession.role, "UTF-8")}&tx_type=eq.${URLEncoder.encode(parsed.txType, "UTF-8")}&amount=eq.${parsed.amount}&occurred_at=gte.${URLEncoder.encode(sinceIso, "UTF-8")}&limit=20",
             validSession.accessToken
         )
         var matchedDupObj: JSONObject? = null
@@ -2211,12 +2381,16 @@ class SupabaseClient(private val cache: LocalCache) {
             val ageMs = nowMs - runCatching { Instant.parse(dObj.optString("occurred_at")).toEpochMilli() }.getOrDefault(nowMs)
             val prevIsPay = Regex("(네이버페이|카카오페이|토스페이|페이코|카카오톡|문자메시지)").containsMatchIn(prevPm)
             val sameNonProxySource = !isMsgOrRelay && !prevIsPay && prevPm.equals(bestMethod, ignoreCase = true)
-            val withinWindow = if (sameNonProxySource) ageMs in 0..90_000L else ageMs in 0..600_000L
+            val withinWindow = when {
+                sameNonProxySource -> ageMs in 0..90_000L
+                isDelayedCardMsg && !prevIsPay -> ageMs in 0..21_600_000L
+                else -> ageMs in 0..600_000L
+            }
             if (!withinWindow) continue
             val similar = NotificationParser.isMerchantSimilar(prevMerc, parsed.merchant)
             val oneSideMissing = NotificationParser.normalizeMerchantKey(prevMerc).isEmpty() || parsedMerchantKey.isEmpty()
             val prevOpaque = NotificationParser.isOpaquePgMerchant(prevMerc)
-            if (similar || ((isMsgOrRelay != prevIsPay) && (oneSideMissing || prevOpaque || NotificationParser.isOpaquePgMerchant(parsed.merchant)))) {
+            if (similar || (!isDelayedCardMsg && (isMsgOrRelay != prevIsPay) && (oneSideMissing || prevOpaque || NotificationParser.isOpaquePgMerchant(parsed.merchant)))) {
                 matchedDupObj = dObj
                 matchedPrevIsPay = prevIsPay
                 break
@@ -2283,11 +2457,18 @@ class SupabaseClient(private val cache: LocalCache) {
         if (!parsed.isCancel && parsed.amount > 0L && (parsed.txType == "지출" || parsed.isBankWithdrawal)) {
             runCatching {
                 val encM = URLEncoder.encode(curMonth, "UTF-8")
-                val fxArr = getJsonArray("fixed_expenses?select=id,name,match_keywords,budget_type", validSession.accessToken)
+                val fxArr = getJsonArray("fixed_expenses?select=id,name,match_keywords,budget_type,owner,payment_method,amount", validSession.accessToken)
                 val logArr = getJsonArray("fixed_expense_logs?select=fixed_id&month=eq.$encM", validSession.accessToken)
                 val doneIds = HashSet<String>()
                 for (i in 0 until logArr.length()) doneIds.add(logArr.getJSONObject(i).getString("fixed_id"))
-                matchedFixedId = findMatchingFixedId(fxArr, "$finalMerchant ${parsed.merchant} $title $body", kotlin.math.abs(parsed.amount), doneIds)
+                matchedFixedId = findMatchingFixedId(
+                    fxArr = fxArr,
+                    rawHay = "$finalMerchant ${parsed.merchant} $title $body",
+                    txAmount = kotlin.math.abs(parsed.amount),
+                    alreadyDoneIds = doneIds,
+                    txRole = validSession.role,
+                    txPaymentMethod = bestMethod
+                )
                 if (matchedFixedId.isNotEmpty()) {
                     var fxName = ""
                     var fxKw = ""

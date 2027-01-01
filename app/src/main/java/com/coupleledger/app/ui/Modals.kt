@@ -834,14 +834,23 @@ fun TxEditDialog(
                     }
                 }
 
-                if (txType == "지출" && fixedExpenses.isNotEmpty() && !locked) {
-                    val linkedLabel = fixedExpenses.firstOrNull { it.id == linkedFixedId }?.name ?: "연결 안 함 (일반 생활비)"
-                    val options = listOf("연결 안 함 (일반 생활비)") + fixedExpenses.map { it.name }
+                val selectableFixed = remember(fixedExpenses) {
+                    fixedExpenses.filter { !Regex("^\\[(수입|이체)\\]").containsMatchIn(it.name) }
+                }
+                if (txType == "지출" && selectableFixed.isNotEmpty() && !locked) {
+                    val labelCounts = selectableFixed.groupingBy { "${it.name} (${Fmt.short(it.amount)})" }.eachCount()
+                    val labelPairs = selectableFixed.map { f ->
+                        val base = "${f.name} (${Fmt.short(f.amount)})"
+                        val lbl = if ((labelCounts[base] ?: 0) > 1) "$base · ${LedgerConstants.displayRole(f.owner)}" else base
+                        lbl to f
+                    }
+                    val linkedLabel = labelPairs.firstOrNull { it.second.id == linkedFixedId }?.first ?: "연결 안 함 (일반 생활비)"
+                    val options = listOf("연결 안 함 (일반 생활비)") + labelPairs.map { it.first }
                     DropdownField("고정지출 연결 (중복 차감 방지)", linkedLabel, options, enabled = !locked) { chosen ->
                         if (chosen == "연결 안 함 (일반 생활비)") {
                             linkedFixedId = ""
                         } else {
-                            val match = fixedExpenses.firstOrNull { it.name == chosen }
+                            val match = labelPairs.firstOrNull { it.first == chosen }?.second
                             linkedFixedId = match?.id ?: ""
                             if (match != null) {
                                 category = LedgerConstants.inferFixedCategory(match.name, match.matchKeywords)
@@ -927,7 +936,7 @@ fun TxEditDialog(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("🔄 정기 거래", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            ) { Text(if (linkedFixedId.isNotBlank()) "✅ 정기 연결됨" else "🔄 정기 거래", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1061,14 +1070,28 @@ fun SavingsEditDialog(
     val initCat = LedgerConstants.accountCategory(initType)
     val initDefaults = LedgerConstants.defaultReturnAndTax(initType)
 
+    val curYrKst = remember { java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).year }
     var cat by remember { mutableStateOf(initCat) }
     var accountType by remember { mutableStateOf(initType) }
     var owner by remember { mutableStateOf(initial?.owner ?: activeRole) }
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var curVal by remember { mutableStateOf(if (hasHoldings) computedTotalValue.toString() else if (isEdit) initial!!.currentValue.toString() else "") }
-    var priorDeposit by remember { mutableStateOf(if (isEdit && initial!!.priorYearDeposit > 0L) initial.priorYearDeposit.toString() else "") }
+    var priorDeposit by remember {
+        mutableStateOf(
+            if (isEdit && initial!!.priorDepositYear == curYrKst && initial.priorYearDeposit > 0L) initial.priorYearDeposit.toString() else ""
+        )
+    }
     var openYearStr by remember { mutableStateOf(if (isEdit && (initial!!.openYear ?: 0) > 2000) initial.openYear.toString() else "") }
-    var priorTotalStr by remember { mutableStateOf(if (isEdit && initial!!.priorTotalDeposit > 0L) initial.priorTotalDeposit.toString() else "") }
+    var priorTotalStr by remember {
+        mutableStateOf(
+            if (isEdit && initial!!.accountType == "중개형ISA") {
+                val rolled = initial.priorTotalDeposit + if (initial.priorDepositYear < curYrKst) initial.priorYearDeposit else 0L
+                rolled.takeIf { it > 0L }?.toString() ?: ""
+            } else if (isEdit && initial!!.priorTotalDeposit > 0L) {
+                initial.priorTotalDeposit.toString()
+            } else ""
+        )
+    }
     var cashBal by remember { mutableStateOf(if (isEdit && initial!!.cashBalance > 0L) initial.cashBalance.toString() else "") }
     var cashBalUsd by remember { mutableStateOf(if (isEdit && initial!!.cashBalanceUsd > 0.0) initial.cashBalanceUsd.toString() else "") }
     var brokerage by remember { mutableStateOf(initial?.brokerage ?: "") }
@@ -1160,7 +1183,7 @@ fun SavingsEditDialog(
             maturityDate = if (!isInvest || accountType == "중개형ISA") matDate.trim() else "",
             currentValue = parsedCur,
             priorYearDeposit = if (isTax) (parseWonInput(priorDeposit) ?: 0L) else 0L,
-            priorDepositYear = java.time.LocalDate.now().year,
+            priorDepositYear = curYrKst,
             cashBalance = if (isInvest) (parseWonInput(cashBal) ?: 0L) else 0L,
             cashBalanceUsd = if (isInvest) (cashBalUsd.replace(",", "").toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0) else 0.0,
             brokerage = if (isInvest) brokerage.trim() else "",
@@ -1280,8 +1303,7 @@ fun SavingsEditDialog(
                     if (!locked && cashBal.isNotBlank()) AmountPreviewHint(cashBal)
                 }
                 if (isTax) {
-                    val curYr = java.time.LocalDate.now().year
-                    OutlinedTextField(value = priorDeposit, onValueChange = { priorDeposit = it }, enabled = !locked, label = { Text("${curYr}년 기납입액 (앱 도입 전, 선택)") }, placeholder = { Text("올해 이미 넣은 금액") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = priorDeposit, onValueChange = { priorDeposit = it }, enabled = !locked, label = { Text("${curYrKst}년 기납입액 (앱 도입 전, 선택)") }, placeholder = { Text("올해 이미 넣은 금액") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (!locked && priorDeposit.isNotBlank()) AmountPreviewHint(priorDeposit)
                     if (accountType == "중개형ISA") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1770,7 +1792,8 @@ fun FixedExpenseEditDialog(
                                     amount = amt,
                                     paymentMethod = method.trim(),
                                     status = initial?.status ?: "미납",
-                                    matchKeywords = matchKeywords.trim()
+                                    matchKeywords = matchKeywords.trim(),
+                                    owner = initial?.owner ?: "남편"
                                 ),
                                 !isEdit
                             )

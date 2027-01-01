@@ -43,6 +43,9 @@ import com.coupleledger.app.update.UpdateInfo
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.YearMonth
+import java.time.ZoneId
+
+private val kstZone: ZoneId = ZoneId.of("Asia/Seoul")
 
 class MainActivity : ComponentActivity() {
 
@@ -72,9 +75,10 @@ class MainActivity : ComponentActivity() {
             deepLinkTxId.value = it
         }
 
-        // Synchronous pre-frame hydration: 0ms cold launch with last snapshot!
+        // Synchronous pre-frame hydration: always start on the current KST month!
         val initialSession = cache.getSession()
-        val initialDash = initialSession?.let { cache.loadDashboard(it.role, null) }
+        val currentYm = YearMonth.now(kstZone).toString()
+        val initialDash = initialSession?.let { cache.loadDashboard(it.role, currentYm) }
 
         setContent {
             MaterialTheme(typography = CoupleLedgerTypography) {
@@ -115,7 +119,7 @@ private fun CoupleLedgerRoot(
 
     var session by remember { mutableStateOf(initialSession) }
     var dash by remember { mutableStateOf(initialDashboard) }
-    var selectedMonth by remember { mutableStateOf(initialDashboard?.selectedMonth ?: YearMonth.now().toString()) }
+    var selectedMonth by remember { mutableStateOf(YearMonth.now(kstZone).toString()) }
     var currentTab by remember { mutableStateOf("home") }
     var refreshing by remember { mutableStateOf(false) }
 
@@ -278,13 +282,12 @@ private fun CoupleLedgerRoot(
                 scope.launch {
                     try {
                         val s = client.signInWithToken(token)
-                        val cached = cache.loadDashboard(s.role, null)
+                        val curYm = YearMonth.now(kstZone).toString()
+                        val cached = cache.loadDashboard(s.role, curYm)
                         session = s
-                        if (cached != null) {
-                            dash = cached
-                            selectedMonth = cached.selectedMonth
-                        }
-                        refreshData(selectedMonth)
+                        selectedMonth = curYm
+                        dash = cached
+                        refreshData(curYm)
                     } catch (e: Exception) {
                         toast(e.message ?: "로그인 실패")
                     }
@@ -297,6 +300,7 @@ private fun CoupleLedgerRoot(
 
     val curDash = dash
     val role = session!!.role
+    val currentYmNow = YearMonth.now(kstZone).toString()
     val ymParts = selectedMonth.split("-")
     val monthTitle = "${ymParts.getOrNull(0) ?: "2026"}년 ${ymParts.getOrNull(1)?.toIntOrNull() ?: 12}월"
 
@@ -350,6 +354,28 @@ private fun CoupleLedgerRoot(
                                     refreshData(next)
                                 }
                             ) { Box(contentAlignment = Alignment.Center) { Text("›", fontWeight = FontWeight.Bold) } }
+
+                            if (selectedMonth != currentYmNow) {
+                                Surface(
+                                    color = AppColors.BlueSoft,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.clickable {
+                                        val curYm = YearMonth.now(kstZone).toString()
+                                        selectedMonth = curYm
+                                        selectedDay = ""
+                                        cache.loadDashboard(role, curYm)?.let { dash = it }
+                                        refreshData(curYm)
+                                    }
+                                ) {
+                                    Text(
+                                        "이번 달",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppColors.Blue,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -500,8 +526,25 @@ private fun CoupleLedgerRoot(
                             toast("'${cand.merchant}' 고정지출 등록 중...")
                             scope.launch {
                                 try {
-                                    val (_, alreadyExists) = client.registerRecurringTransaction(cand.merchant, cand.txType, cand.budgetType, cand.typicalDay, cand.avgAmount, cand.paymentMethod, cand.category)
-                                    toast(if (alreadyExists) "'${cand.merchant}'은(는) 이미 등록된 고정지출입니다" else "'${cand.merchant}' 고정지출 등록 완료!")
+                                    val (_, alreadyExists, linkedTxId) = client.registerRecurringTransaction(
+                                        name = cand.merchant,
+                                        txType = cand.txType,
+                                        budgetType = cand.budgetType,
+                                        payDay = cand.typicalDay,
+                                        amount = cand.avgAmount,
+                                        paymentMethod = cand.paymentMethod,
+                                        category = cand.category,
+                                        matchKeyword = cand.merchant,
+                                        sourceMonth = curDash.selectedMonth,
+                                        sourceMerchantKey = cand.merchantKey
+                                    )
+                                    val msg = when {
+                                        alreadyExists && linkedTxId.isNotEmpty() -> "'${cand.merchant}' 기존 고정지출에 이번 달 내역 연결 완료!"
+                                        alreadyExists -> "'${cand.merchant}'은(는) 이미 등록된 고정지출입니다"
+                                        linkedTxId.isNotEmpty() -> "'${cand.merchant}' 고정지출 등록 + 이번 달 내역 자동 연결 완료!"
+                                        else -> "'${cand.merchant}' 고정지출 등록 완료!"
+                                    }
+                                    toast(msg)
                                     refreshData()
                                 } catch (e: Exception) {
                                     toast(e.message ?: "등록 오류")
@@ -535,8 +578,25 @@ private fun CoupleLedgerRoot(
                             dash = curDash.copy(recurringCandidates = curDash.recurringCandidates.filterNot { it.merchantKey == cand.merchantKey })
                             scope.launch {
                                 try {
-                                    val (_, alreadyExists) = client.registerRecurringTransaction(cand.merchant, cand.txType, cand.budgetType, cand.typicalDay, cand.avgAmount, cand.paymentMethod, cand.category)
-                                    toast(if (alreadyExists) "'${cand.merchant}'은(는) 이미 등록된 고정지출입니다" else "'${cand.merchant}' 고정지출 등록 완료!")
+                                    val (_, alreadyExists, linkedTxId) = client.registerRecurringTransaction(
+                                        name = cand.merchant,
+                                        txType = cand.txType,
+                                        budgetType = cand.budgetType,
+                                        payDay = cand.typicalDay,
+                                        amount = cand.avgAmount,
+                                        paymentMethod = cand.paymentMethod,
+                                        category = cand.category,
+                                        matchKeyword = cand.merchant,
+                                        sourceMonth = curDash.selectedMonth,
+                                        sourceMerchantKey = cand.merchantKey
+                                    )
+                                    val msg = when {
+                                        alreadyExists && linkedTxId.isNotEmpty() -> "'${cand.merchant}' 기존 고정지출에 이번 달 내역 연결 완료!"
+                                        alreadyExists -> "'${cand.merchant}'은(는) 이미 등록된 고정지출입니다"
+                                        linkedTxId.isNotEmpty() -> "'${cand.merchant}' 고정지출 등록 + 이번 달 내역 자동 연결 완료!"
+                                        else -> "'${cand.merchant}' 고정지출 등록 완료!"
+                                    }
+                                    toast(msg)
                                     refreshData()
                                 } catch (e: Exception) {
                                     toast(e.message ?: "등록 오류")
@@ -731,16 +791,21 @@ private fun CoupleLedgerRoot(
                 showNewTx = false; editingTx = null; prefillTx = null
                 scope.launch {
                     try {
-                        val payDay = dateStr.split("-").getOrNull(2)?.toIntOrNull() ?: java.time.LocalDate.now().dayOfMonth
-                        val (fixedId, alreadyExists) = client.registerRecurringTransaction(
+                        val payDay = dateStr.split("-").getOrNull(2)?.toIntOrNull() ?: java.time.LocalDate.now(kstZone).dayOfMonth
+                        val resolvedCat = if (tt == "지출" && (cat.isBlank() || cat == "미분류" || cat == "고정지출")) {
+                            LedgerConstants.inferFixedCategory(name, origMerchant)
+                        } else cat
+                        val (fixedId, alreadyExists, _) = client.registerRecurringTransaction(
                             name = name,
                             txType = tt,
                             budgetType = bt,
                             payDay = payDay,
                             amount = amt,
                             paymentMethod = pm,
-                            category = cat,
-                            matchKeyword = origMerchant.ifBlank { name }
+                            category = resolvedCat,
+                            matchKeyword = origMerchant.ifBlank { name },
+                            sourceTxId = targetTx?.id,
+                            sourceMonth = dateStr.take(7)
                         )
                         if (targetTx != null) {
                             val nextAmount = if (tt == "지출" && targetTx.amount < 0L) -kotlin.math.abs(amt) else kotlin.math.abs(amt)
@@ -750,7 +815,7 @@ private fun CoupleLedgerRoot(
                                 "budget_type" to bt,
                                 "amount" to nextAmount,
                                 "payment_method" to pm,
-                                "category" to cat,
+                                "category" to resolvedCat,
                                 "memo" to memo,
                                 "confirm_status" to "완료",
                                 "linked_fixed_id" to if (tt == "지출") fixedId else org.json.JSONObject.NULL
@@ -760,7 +825,7 @@ private fun CoupleLedgerRoot(
                                 patch["month"] = dateStr.substring(0, 7)
                             }
                             client.updateTransaction(targetTx.id, patch)
-                            toast(if (alreadyExists) "'$name' 기존 고정지출에 연결 및 확인 완료!" else "'$name' 정기 거래 등록 및 확인 완료!")
+                            toast(if (alreadyExists) "'$name' 기존 고정지출에 이 내역 연결 완료!" else "'$name' 정기 거래 등록 및 이 내역 자동 연결 완료!")
                         } else {
                             toast(if (alreadyExists) "'$name'은(는) 이미 등록된 고정지출입니다" else "'$name' 정기 거래 등록 완료!")
                         }
@@ -799,7 +864,7 @@ private fun CoupleLedgerRoot(
             },
             onDuplicate = {
                 quickActionTx = null
-                val today = java.time.LocalDate.now().toString()
+                val today = java.time.LocalDate.now(kstZone).toString()
                 prefillTx = tx.copy(
                     id = "",
                     dateStr = today,
@@ -811,22 +876,28 @@ private fun CoupleLedgerRoot(
                 quickActionTx = null
                 scope.launch {
                     try {
-                        val (fixedId, alreadyExists) = client.registerRecurringTransaction(
-                            tx.merchant.ifBlank { "정기 거래" },
-                            tx.txType,
-                            tx.budgetType,
-                            tx.dateStr.split("-").getOrNull(2)?.toIntOrNull() ?: java.time.LocalDate.now().dayOfMonth,
-                            kotlin.math.abs(tx.amount),
-                            tx.paymentMethod.ifBlank { "계좌" },
-                            tx.category,
-                            matchKeyword = tx.merchant
+                        val resolvedCat = if (tx.txType == "지출" && (tx.category.isBlank() || tx.category == "미분류" || tx.category == "고정지출")) {
+                            LedgerConstants.inferFixedCategory(tx.merchant, tx.merchant)
+                        } else tx.category
+                        val (fixedId, alreadyExists, _) = client.registerRecurringTransaction(
+                            name = tx.merchant.ifBlank { "정기 거래" },
+                            txType = tx.txType,
+                            budgetType = tx.budgetType,
+                            payDay = tx.dateStr.split("-").getOrNull(2)?.toIntOrNull() ?: java.time.LocalDate.now(kstZone).dayOfMonth,
+                            amount = kotlin.math.abs(tx.amount),
+                            paymentMethod = tx.paymentMethod.ifBlank { "계좌" },
+                            category = resolvedCat,
+                            matchKeyword = tx.merchant,
+                            sourceTxId = tx.id,
+                            sourceMonth = tx.month
                         )
                         val patch = mutableMapOf<String, Any>(
                             "confirm_status" to "완료",
+                            "category" to resolvedCat,
                             "linked_fixed_id" to if (tx.txType == "지출") fixedId else org.json.JSONObject.NULL
                         )
                         client.updateTransaction(tx.id, patch)
-                        toast(if (alreadyExists) "'${tx.merchant}' 기존 고정지출에 연결 및 확인 완료!" else "'${tx.merchant}' 고정지출 등록 및 확인 완료!")
+                        toast(if (alreadyExists) "'${tx.merchant}' 기존 고정지출에 이 내역 연결 완료!" else "'${tx.merchant}' 고정지출 등록 및 이 내역 자동 연결 완료!")
                         refreshData()
                     } catch (e: Exception) {
                         toast(e.message ?: "정기 등록 오류")

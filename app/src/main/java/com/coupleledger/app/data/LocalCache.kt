@@ -117,23 +117,33 @@ class LocalCache(context: Context) {
         if (keepVer > 0) setLastSeenVersionCode(keepVer)
     }
 
+    private val kstZone = java.time.ZoneId.of("Asia/Seoul")
+
     fun saveDashboard(role: String, month: String, state: DashboardState) {
         try {
             val json = serializeDashboard(state)
-            prefs.edit()
-                .putString("dash_${role}_$month", json)
-                .putString("dash_${role}_latest", json)
-                .apply()
+            val ed = prefs.edit().putString("dash_${role}_$month", json)
+            if (month == state.currentMonth) {
+                ed.putString("dash_${role}_latest", json)
+            }
+            ed.apply()
         } catch (_: Exception) {}
     }
 
-    fun loadDashboard(role: String, month: String?): DashboardState? {
+    fun loadDashboard(role: String, month: String?, allowLatestFallback: Boolean = false): DashboardState? {
         return try {
-            val key = if (month.isNullOrBlank()) "dash_${role}_latest" else "dash_${role}_$month"
-            val raw = prefs.getString(key, null)
-                ?: prefs.getString("dash_${role}_latest", null)
-                ?: return null
-            deserializeDashboard(raw)
+            val raw = if (month.isNullOrBlank()) {
+                prefs.getString("dash_${role}_latest", null)
+            } else {
+                prefs.getString("dash_${role}_$month", null)
+                    ?: if (allowLatestFallback) prefs.getString("dash_${role}_latest", null) else null
+            } ?: return null
+            val d = deserializeDashboard(raw)
+            if (!month.isNullOrBlank() && !allowLatestFallback && d.selectedMonth != month) {
+                null
+            } else {
+                d
+            }
         } catch (_: Exception) {
             null
         }
@@ -302,6 +312,26 @@ class LocalCache(context: Context) {
         root.put("prevMonthSpentByCat", JSONObject().apply {
             d.prevMonthSpentByCat.forEach { (k, v) -> put(k, v) }
         })
+        root.put("prevMonthTx", JSONArray().apply {
+            d.prevMonthTx.forEach { t ->
+                put(JSONObject().apply {
+                    put("id", t.id); put("ms", t.occurredAtMs); put("ds", t.dateStr); put("ts", t.timeStr)
+                    put("m", t.month); put("u", t.user); put("bt", t.budgetType); put("tt", t.txType)
+                    put("pm", t.paymentMethod); put("mc", t.merchant); put("amt", t.amount)
+                    put("cat", t.category); put("memo", t.memo); put("cs", t.confirmStatus)
+                    put("lf", t.linkedFixedId)
+                    put("ls", t.linkedSavingsId)
+                })
+            }
+        })
+        root.put("prevFixedLogs", JSONArray().apply {
+            d.prevFixedLogs.forEach { fl ->
+                put(JSONObject().apply {
+                    put("fid", fl.fixedId); put("m", fl.month); put("tid", fl.txId)
+                    put("src", fl.source); put("lbl", fl.paidAtLabel)
+                })
+            }
+        })
         root.put("customCategories", JSONArray().apply {
             d.customCategories.forEach { cc ->
                 put(JSONObject().apply {
@@ -311,6 +341,9 @@ class LocalCache(context: Context) {
         })
         root.put("yearlySavedByAccount", JSONObject().apply {
             d.yearlySavedByAccount.forEach { (k, v) -> put(k, v) }
+        })
+        root.put("cumulativeSavedByAccount", JSONObject().apply {
+            d.cumulativeSavedByAccount.forEach { (k, v) -> put(k, v) }
         })
         root.put("holdings", JSONArray().apply {
             d.holdings.forEach { h ->
@@ -370,7 +403,7 @@ class LocalCache(context: Context) {
                     maturityDate = o.optString("mat", ""),
                     currentValue = o.getLong("cv"),
                     priorYearDeposit = o.optLong("pyd", 0L),
-                    priorDepositYear = o.optInt("pydy", java.time.LocalDate.now().year),
+                    priorDepositYear = o.optInt("pydy", java.time.LocalDate.now(kstZone).year),
                     cashBalance = o.optLong("cb", 0L),
                     cashBalanceUsd = o.optDouble("cbu", 0.0),
                     brokerage = o.optString("brk", ""),
@@ -422,6 +455,16 @@ class LocalCache(context: Context) {
                 )
             }
         } ?: emptyList()
+        val prevFls = root.optJSONArray("prevFixedLogs")?.let { a ->
+            List(a.length()) { i ->
+                val o = a.getJSONObject(i)
+                FixedExpenseLog(
+                    o.getString("fid"), o.getString("m"),
+                    o.optString("tid", ""), o.optString("src", "수동"), o.optString("lbl", "")
+                )
+            }
+        } ?: emptyList()
+        val prevTx = root.optJSONArray("prevMonthTx")?.let { parseTxList(it) } ?: emptyList()
         val prevCat = mutableMapOf<String, Long>()
         root.optJSONObject("prevMonthSpentByCat")?.let { obj ->
             val keys = obj.keys()
@@ -442,6 +485,14 @@ class LocalCache(context: Context) {
             while (keys.hasNext()) {
                 val k = keys.next()
                 ysMap[k] = obj.optLong(k, 0L)
+            }
+        }
+        val csMap = mutableMapOf<String, Long>()
+        root.optJSONObject("cumulativeSavedByAccount")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                csMap[k] = obj.optLong(k, 0L)
             }
         }
         val holdings = root.optJSONArray("holdings")?.let { a ->
@@ -474,8 +525,11 @@ class LocalCache(context: Context) {
             categoryRules = crs,
             fixedLogs = fls,
             prevMonthSpentByCat = prevCat,
+            prevMonthTx = prevTx,
+            prevFixedLogs = prevFls,
             customCategories = ccs,
             yearlySavedByAccount = ysMap,
+            cumulativeSavedByAccount = csMap,
             holdings = holdings,
             usdKrwRate = root.optDouble("usdKrwRate", 1400.0).takeIf { it > 500.0 } ?: 1400.0,
             usdKrwUpdatedAt = root.optString("usdKrwUpdatedAt", "")

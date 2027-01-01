@@ -1,4 +1,4 @@
-﻿package com.coupleledger.app.ui
+package com.coupleledger.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,9 +31,12 @@ import androidx.compose.ui.window.DialogProperties
 import com.coupleledger.app.model.*
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+private val kstZoneTabs: ZoneId = ZoneId.of("Asia/Seoul")
 
 private fun tnumStyle(base: TextStyle = TextStyle.Default): TextStyle =
     base.copy(fontFeatureSettings = "tnum")
@@ -319,7 +324,7 @@ fun HomeTab(
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     FlowMetric("수입(급여)", "+${Fmt.short(cf.totalIncome)}", AppColors.Green, Modifier.weight(1f))
-                    FlowMetric("● 고정지출(전체)", "-${Fmt.short(cf.totalFixedAll)}", AppColors.Text, Modifier.weight(1f), Color(0xFFF59E0B))
+                    FlowMetric("● 고정지출(예정포함)", "-${Fmt.short(cf.totalFixedAll)}", AppColors.Text, Modifier.weight(1f), Color(0xFFF59E0B))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -356,8 +361,9 @@ fun HomeTab(
             }
         }
 
-        // 3. Joint Category Breakdown (Actual + Linked Fixed + Unpaid Fixed Reserve vs Target!)
+        // 3. Joint Category Breakdown (DEFAULT: actual spending only; toggle to include unpaid planned fixed!)
         item {
+            var jointIncludePlanned by remember { mutableStateOf(false) }
             val fixedById = d.fixedExpenses.associateBy { it.id }
             val paidIds = d.fixedLogs.map { it.fixedId }.toSet()
             val linkedFixedIds = txs.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() }.map { it.linkedFixedId }.toSet()
@@ -381,80 +387,343 @@ fun HomeTab(
                     }
                 }
             }
-            val totalJointForChart = actualByCat.values.sum() + plannedByCat.values.sum()
+            val unpaidJointTotal = plannedByCat.values.sum()
 
             val jointCats = LedgerConstants.jointCategoriesWithCustom(d.customCategories)
-            val catStats = jointCats.mapIndexed { idx, cat ->
+            val extraCats = (actualByCat.keys + (if (jointIncludePlanned) plannedByCat.keys else emptySet()))
+                .filter { it !in jointCats && ((actualByCat[it] ?: 0L) != 0L || (jointIncludePlanned && (plannedByCat[it] ?: 0L) != 0L)) }
+                .distinct()
+            val allDisplayCats = jointCats + extraCats
+
+            data class CatRowStat(
+                val cat: String,
+                val displayed: Long,
+                val tgt: Long,
+                val prev: Long,
+                val pct: Int,
+                val color: Color,
+                val plan: Long
+            )
+            val catStats = allDisplayCats.mapIndexed { idx, cat ->
                 val tgt = budgets.firstOrNull { it.budgetType == "공동" && it.category == cat }?.target ?: 0L
                 val act = actualByCat[cat] ?: 0L
-                val plan = plannedByCat[cat] ?: 0L
+                val plan = if (jointIncludePlanned) (plannedByCat[cat] ?: 0L) else 0L
                 val prev = d.prevMonthSpentByCat[cat] ?: 0L
-                val combined = act + plan
-                val pct = if (tgt > 0) ((combined * 100.0) / tgt).roundToInt() else 0
-                Triple(cat, Triple(combined, tgt, prev), Triple(pct, AppColors.DonutPalette[idx % AppColors.DonutPalette.size], plan))
+                val displayed = act + plan
+                val pct = if (tgt > 0) ((displayed * 100.0) / tgt).roundToInt() else 0
+                val clr = if (cat == "미분류") Color(0xFF94A3B8) else AppColors.DonutPalette[idx % AppColors.DonutPalette.size]
+                CatRowStat(cat, displayed, tgt, prev, pct, clr, plan)
             }
+            val totalJointForChart = catStats.sumOf { it.displayed }
 
             TossCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("공동 생활비 (목표 대비)", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                    Text("고정지출 포함", fontSize = 12.sp, color = AppColors.Muted)
+                    Text("공동 생활비", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Surface(color = AppColors.Bg, shape = RoundedCornerShape(999.dp)) {
+                        Row(modifier = Modifier.padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            listOf(false to "실제 지출", true to "예정 포함").forEach { (incPlan, lbl) ->
+                                val active = jointIncludePlanned == incPlan
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (active) Color.White else Color.Transparent)
+                                        .clickable { jointIncludePlanned = incPlan }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        lbl,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (active) AppColors.Blue else AppColors.Sub
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     DonutChart(
-                        slices = catStats.filter { it.second.first > 0 }.map { DonutSlice(it.first, it.second.first, it.third.second) },
-                        totalSpent = totalJointForChart
+                        slices = catStats.filter { it.displayed > 0L }.map { DonutSlice(it.cat, it.displayed, it.color) },
+                        totalSpent = totalJointForChart,
+                        centerLabel = if (jointIncludePlanned) "예정 포함 합계" else "공동 실제 지출"
                     )
                 }
-                Spacer(Modifier.height(16.dp))
-                val visibleCats = catStats.filter { it.second.first > 0L || it.second.second > 0L }.sortedByDescending { it.second.first }
-                if (visibleCats.isEmpty()) {
-                    Text("지출 또는 목표 예산이 등록되면 표시됩니다.", fontSize = 12.5.sp, color = AppColors.Muted, modifier = Modifier.padding(vertical = 8.dp))
+                if (!jointIncludePlanned && unpaidJointTotal > 0L) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        color = AppColors.Bg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { jointIncludePlanned = true }
+                    ) {
+                        Text(
+                            "미납 고정지출 예정 ${Fmt.won(unpaidJointTotal)} 별도 · 눌러서 합산 보기",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.Sub,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
-                visibleCats.forEach { (cat, triple, meta) ->
-                    val (combined, tgt, prev) = triple
-                    val (pct, _, plan) = meta
-                    val diff = if (tgt > 0L) combined - tgt else 0L
+                Spacer(Modifier.height(14.dp))
+                val visibleCats = catStats.filter { it.displayed > 0L || it.tgt > 0L }.sortedByDescending { it.displayed }
+                if (visibleCats.isEmpty()) {
+                    Text(
+                        if (jointIncludePlanned) "지출 또는 목표 예산이 등록되면 표시됩니다." else "이번 달 실제 공동 지출이 아직 없습니다.",
+                        fontSize = 12.5.sp,
+                        color = AppColors.Muted,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+                visibleCats.forEach { stat ->
+                    val diff = if (stat.tgt > 0L) stat.displayed - stat.tgt else 0L
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onCategoryClick(cat) }
+                            .clickable { onCategoryClick(stat.cat) }
                             .padding(vertical = 7.dp)
                     ) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(LedgerConstants.categoryIcon(cat, d.customCategories), fontSize = 15.sp)
-                                Text(cat, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                if (plan > 0L) {
+                                Text(LedgerConstants.categoryIcon(stat.cat, d.customCategories), fontSize = 15.sp)
+                                Text(stat.cat, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                if (jointIncludePlanned && stat.plan > 0L) {
                                     Surface(color = AppColors.AmberSoft, shape = RoundedCornerShape(5.dp)) {
-                                        Text("예정포함", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = AppColors.Amber, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                        Text("예정 +${Fmt.short(stat.plan)}", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = AppColors.Amber, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
                                     }
-                                } else if (prev > 0L && combined > 0L) {
+                                } else if (stat.prev > 0L && stat.displayed > 0L) {
                                     val deltaText = when {
-                                        combined == prev -> "동일"
-                                        combined > prev -> "▲ ${(((combined - prev) * 100.0) / prev).roundToInt()}%"
-                                        else -> "▼ ${(((prev - combined) * 100.0) / prev).roundToInt()}%"
+                                        stat.displayed == stat.prev -> "동일"
+                                        stat.displayed > stat.prev -> "▲ ${(((stat.displayed - stat.prev) * 100.0) / stat.prev).roundToInt()}%"
+                                        else -> "▼ ${(((stat.prev - stat.displayed) * 100.0) / stat.prev).roundToInt()}%"
                                     }
-                                    val deltaColor = if (combined > prev) AppColors.Red else if (combined < prev) AppColors.Green else AppColors.Muted
+                                    val deltaColor = if (stat.displayed > stat.prev) AppColors.Red else if (stat.displayed < stat.prev) AppColors.Green else AppColors.Muted
                                     Text(deltaText, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = deltaColor)
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(Fmt.short(combined), style = tnumStyle(TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Text)))
-                                if (tgt > 0L) {
-                                    Text("/ ${Fmt.short(tgt)}", style = tnumStyle(TextStyle(fontSize = 12.sp, color = AppColors.Muted)))
+                                Text(Fmt.short(stat.displayed), style = tnumStyle(TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Text)))
+                                if (stat.tgt > 0L) {
+                                    Text("/ ${Fmt.short(stat.tgt)}", style = tnumStyle(TextStyle(fontSize = 12.sp, color = AppColors.Muted)))
                                 }
                             }
                         }
-                        if (tgt > 0L) {
+                        if (stat.tgt > 0L) {
                             Spacer(Modifier.height(6.dp))
-                            val barColor = if (pct > 100) AppColors.Red else if (pct >= 80) AppColors.Amber else AppColors.Blue
-                            ProgressTrack(combined.toFloat() / tgt.toFloat(), color = barColor, height = 6.dp)
+                            val barColor = if (stat.pct > 100) AppColors.Red else if (stat.pct >= 80) AppColors.Amber else AppColors.Blue
+                            ProgressTrack(stat.displayed.toFloat() / stat.tgt.toFloat(), color = barColor, height = 6.dp)
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 if (diff > 0L) "목표 대비 +${Fmt.won(diff)} 초과" else "목표 대비 ${Fmt.won(-diff)} 여유",
                                 style = tnumStyle(TextStyle(fontSize = 11.sp, color = if (diff > 0L) AppColors.Red else AppColors.Green, fontWeight = FontWeight.Medium))
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3.5. Month-over-Month Spending Comparison Analysis
+        item {
+            val todayKst = LocalDate.now(kstZoneTabs)
+            val selYmObj = runCatching { YearMonth.parse(d.selectedMonth) }.getOrElse { YearMonth.now(kstZoneTabs) }
+            val prevYmObj = selYmObj.minusMonths(1)
+            val isCurPartial = d.selectedMonth == d.currentMonth && todayKst.dayOfMonth < selYmObj.lengthOfMonth()
+            val cutoffDay = if (isCurPartial) todayKst.dayOfMonth else selYmObj.lengthOfMonth()
+            var samePeriod by remember(d.selectedMonth) { mutableStateOf(isCurPartial) }
+            var showAllMom by remember(d.selectedMonth) { mutableStateOf(false) }
+
+            val fixedById = d.fixedExpenses.associateBy { it.id }
+            fun bucketOf(tx: TxItem): String = when (tx.budgetType) {
+                "남편용돈" -> "희찬 용돈"
+                "아내용돈" -> "지혜 용돈"
+                else -> if (tx.category == "고정지출" && tx.linkedFixedId.isNotEmpty()) {
+                    val fx = fixedById[tx.linkedFixedId]
+                    if (fx != null) LedgerConstants.inferFixedCategory(fx.name, fx.matchKeywords) else tx.category
+                } else tx.category
+            }
+            fun dayOfTx(tx: TxItem): Int = tx.dateStr.split("-").getOrNull(2)?.toIntOrNull() ?: 1
+            fun sumBuckets(txList: List<TxItem>, logs: List<FixedExpenseLog>, maxDay: Int): Map<String, Long> {
+                val map = mutableMapOf<String, Long>()
+                val linkedFids = mutableSetOf<String>()
+                for (t in txList) {
+                    if (t.txType != "지출") continue
+                    if (dayOfTx(t) > maxDay) continue
+                    if (t.linkedFixedId.isNotEmpty()) linkedFids.add(t.linkedFixedId)
+                    val b = bucketOf(t)
+                    map[b] = (map[b] ?: 0L) + t.amount
+                }
+                val paidIds = logs.map { it.fixedId }.toSet()
+                val logMap = logs.associateBy { it.fixedId }
+                for (fx in d.fixedExpenses) {
+                    if (Regex("^\\[(수입|이체)\\]").containsMatchIn(fx.name)) continue
+                    if (!paidIds.contains(fx.id) || linkedFids.contains(fx.id)) continue
+                    val logDay = logMap[fx.id]?.paidAtLabel?.substringAfter("/")?.toIntOrNull() ?: 31
+                    val effDay = if (fx.payDay in 1..31) fx.payDay else logDay
+                    if (effDay > maxDay) continue
+                    val b = when (fx.budgetType) {
+                        "남편용돈" -> "희찬 용돈"
+                        "아내용돈" -> "지혜 용돈"
+                        else -> LedgerConstants.inferFixedCategory(fx.name, fx.matchKeywords)
+                    }
+                    map[b] = (map[b] ?: 0L) + fx.amount
+                }
+                return map
+            }
+
+            val effCutoff = if (samePeriod) cutoffDay else 31
+            val curMap = sumBuckets(txs, d.fixedLogs, effCutoff)
+            val prevMap = sumBuckets(d.prevMonthTx, d.prevFixedLogs, effCutoff)
+            val curTotal = curMap.values.sum()
+            val prevTotal = prevMap.values.sum()
+            val totalDiff = curTotal - prevTotal
+            val totalPctStr = when {
+                prevTotal <= 0L && curTotal > 0L -> "신규"
+                prevTotal <= 0L -> "0%"
+                totalDiff == 0L -> "0%"
+                else -> "${if (totalDiff > 0L) "▲" else "▼"} ${((abs(totalDiff) * 100.0) / prevTotal).roundToInt()}%"
+            }
+
+            data class MomRow(val key: String, val prev: Long, val cur: Long, val diff: Long)
+            val allMomRows = (curMap.keys + prevMap.keys).distinct()
+                .map { k -> val p = prevMap[k] ?: 0L; val c = curMap[k] ?: 0L; MomRow(k, p, c, c - p) }
+                .filter { it.prev > 0L || it.cur > 0L }
+                .sortedByDescending { abs(it.diff) }
+            val maxAbsDiff = allMomRows.maxOfOrNull { abs(it.diff) }?.coerceAtLeast(1L) ?: 1L
+            val topInc = allMomRows.filter { it.diff > 0L }.maxByOrNull { it.diff }
+            val topDec = allMomRows.filter { it.diff < 0L }.minByOrNull { it.diff }
+            val visibleMomRows = if (showAllMom) allMomRows else allMomRows.take(6)
+
+            TossCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("전월 대비 소비 분석", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${prevYmObj.monthValue}월 vs ${selYmObj.monthValue}월 · 실제 지출 기준", fontSize = 11.5.sp, color = AppColors.Muted)
+                    }
+                    Surface(color = AppColors.Bg, shape = RoundedCornerShape(999.dp)) {
+                        Row(modifier = Modifier.padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            listOf(true to "1~${cutoffDay}일", false to "월 전체").forEach { (isSame, lbl) ->
+                                val active = samePeriod == isSame
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (active) Color.White else Color.Transparent)
+                                        .clickable { samePeriod = isSame }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        lbl,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (active) AppColors.Blue else AppColors.Sub
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    color = when {
+                        totalDiff > 0L -> AppColors.RedSoft
+                        totalDiff < 0L -> AppColors.GreenSoft
+                        else -> AppColors.Bg
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (samePeriod) "동기간 총지출 (${Fmt.short(prevTotal)} → ${Fmt.short(curTotal)})"
+                                else "월 총지출 (${Fmt.short(prevTotal)} → ${Fmt.short(curTotal)})",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AppColors.Sub
+                            )
+                            Text(
+                                "${if (totalDiff > 0L) "+" else ""}${Fmt.won(totalDiff)} ($totalPctStr)",
+                                style = tnumStyle(
+                                    TextStyle(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (totalDiff > 0L) AppColors.Red else if (totalDiff < 0L) AppColors.Green else AppColors.Sub
+                                    )
+                                )
+                            )
+                        }
+                        if (topInc != null || topDec != null) {
+                            val parts = buildList {
+                                if (topInc != null) add("▲ 증가 ${topInc.key} +${Fmt.short(topInc.diff)}")
+                                if (topDec != null) add("▼ 절약 ${topDec.key} ${Fmt.short(topDec.diff)}")
+                            }
+                            Text(parts.joinToString(" · "), fontSize = 11.sp, color = AppColors.Text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (allMomRows.isEmpty()) {
+                    Text("비교할 전월·이번 달 실제 지출 내역이 없습니다.", fontSize = 12.5.sp, color = AppColors.Muted, modifier = Modifier.padding(vertical = 8.dp))
+                } else {
+                    visibleMomRows.forEach { row ->
+                        val isAllow = row.key == "희찬 용돈" || row.key == "지혜 용돈"
+                        val icon = when (row.key) {
+                            "희찬 용돈" -> "👨"
+                            "지혜 용돈" -> "👩"
+                            else -> LedgerConstants.categoryIcon(row.key, d.customCategories)
+                        }
+                        val deltaColor = when {
+                            row.prev == 0L && row.cur > 0L -> AppColors.Amber
+                            row.diff > 0L -> AppColors.Red
+                            row.diff < 0L -> AppColors.Green
+                            else -> AppColors.Muted
+                        }
+                        val badgeStr = when {
+                            row.prev == 0L && row.cur > 0L -> "신규"
+                            row.prev == 0L -> "0%"
+                            row.diff == 0L -> "동일"
+                            else -> "${if (row.diff > 0L) "▲" else "▼"} ${((abs(row.diff) * 100.0) / row.prev).roundToInt()}%"
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    when (row.key) {
+                                        "희찬 용돈" -> onAllowanceClick("남편용돈")
+                                        "지혜 용돈" -> onAllowanceClick("아내용돈")
+                                        else -> onCategoryClick(row.key)
+                                    }
+                                }
+                                .padding(vertical = 6.dp)
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                                    Text(icon, fontSize = 14.sp)
+                                    Text(row.key, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(badgeStr, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = deltaColor)
+                                }
+                                Text(
+                                    "${if (row.diff > 0L) "+" else ""}${Fmt.short(row.diff)}",
+                                    style = tnumStyle(TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = deltaColor))
+                                )
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${prevYmObj.monthValue}월 ${Fmt.short(row.prev)} → ${selYmObj.monthValue}월 ${Fmt.short(row.cur)}" + (if (isAllow) "" else ""),
+                                    style = tnumStyle(TextStyle(fontSize = 11.sp, color = AppColors.Muted))
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            ProgressTrack((abs(row.diff).toFloat() / maxAbsDiff.toFloat()).coerceIn(0f, 1f), color = deltaColor, height = 5.dp)
+                        }
+                    }
+                    if (allMomRows.size > 6) {
+                        TextButton(
+                            onClick = { showAllMom = !showAllMom },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (showAllMom) "접기" else "전체 보기 (${allMomRows.size}개)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Blue)
                         }
                     }
                 }
@@ -796,10 +1065,10 @@ fun CalendarTab(
         }
     }
 
-    val ymObj = runCatching { YearMonth.parse(d.selectedMonth) }.getOrElse { YearMonth.now() }
+    val ymObj = runCatching { YearMonth.parse(d.selectedMonth) }.getOrElse { YearMonth.now(kstZoneTabs) }
     val firstDow = ymObj.atDay(1).dayOfWeek.value % 7
     val lastDate = ymObj.lengthOfMonth()
-    val todayStr = LocalDate.now().toString()
+    val todayStr = LocalDate.now(kstZoneTabs).toString()
     val listTx = if (selectedDay.isNotEmpty()) filtered.filter { it.dateStr == selectedDay } else filtered
     val grouped = listTx.groupBy { it.dateStr }.toSortedMap(compareByDescending { it })
 
@@ -1038,7 +1307,7 @@ fun InvestTab(
     onOpenInvNotifs: () -> Unit = {}
 ) {
     val cf = computeCashFlow(d)
-    val selYear = d.selectedMonth.take(4).toIntOrNull() ?: LocalDate.now().year
+    val selYear = d.selectedMonth.take(4).toIntOrNull() ?: LocalDate.now(kstZoneTabs).year
     val explicitGoal = d.monthBudgets
         .firstOrNull { it.budgetType == "공동" && it.category == LedgerConstants.MONTHLY_SAVING_GOAL_CAT }
         ?.target ?: 0L
@@ -1049,8 +1318,12 @@ fun InvestTab(
         LedgerConstants.effectiveAnnualDeposit(s, d.yearlySavedByAccount[s.id] ?: 0L, selYear)
     val isaHAccs = d.savings.filter { it.accountType == "중개형ISA" && it.owner == "남편" }
     val isaWAccs = d.savings.filter { it.accountType == "중개형ISA" && it.owner == "아내" }
-    val isaHActual = isaHAccs.sumOf { LedgerConstants.isaTotalUsed(it, d.yearlySavedByAccount[it.id] ?: 0L, selYear) }
-    val isaWActual = isaWAccs.sumOf { LedgerConstants.isaTotalUsed(it, d.yearlySavedByAccount[it.id] ?: 0L, selYear) }
+    val isaHActual = isaHAccs.sumOf {
+        LedgerConstants.isaTotalUsed(it, d.cumulativeSavedByAccount[it.id] ?: d.yearlySavedByAccount[it.id] ?: 0L, selYear)
+    }
+    val isaWActual = isaWAccs.sumOf {
+        LedgerConstants.isaTotalUsed(it, d.cumulativeSavedByAccount[it.id] ?: d.yearlySavedByAccount[it.id] ?: 0L, selYear)
+    }
     val isaHCap = isaHAccs.maxOfOrNull { LedgerConstants.isaTotalCap(it, selYear) } ?: 20_000_000L
     val isaWCap = isaWAccs.maxOfOrNull { LedgerConstants.isaTotalCap(it, selYear) } ?: 20_000_000L
     val penHActual = d.savings.filter { (it.accountType == "연금저축" || it.accountType == "IRP") && it.owner == "남편" }.sumOf { annualOf(it) }
@@ -1378,7 +1651,7 @@ fun InvestTab(
                     val accPlPct = if (accHInv > 0L) (accPl * 100.0) / accHInv else 0.0
                     val isIsa = acc.accountType == "중개형ISA"
                     val hasIsaCarry = isIsa && (acc.openYear ?: 0) in 2001 until selYear
-                    val annDep = if (isIsa) LedgerConstants.isaTotalUsed(acc, d.yearlySavedByAccount[acc.id] ?: 0L, selYear) else annualOf(acc)
+                    val annDep = if (isIsa) LedgerConstants.isaTotalUsed(acc, d.cumulativeSavedByAccount[acc.id] ?: d.yearlySavedByAccount[acc.id] ?: 0L, selYear) else annualOf(acc)
                     val limitMax = if (isIsa) LedgerConstants.isaTotalCap(acc, selYear) else 9_000_000L
 
                     TossCard(contentPadding = PaddingValues(16.dp)) {
@@ -2020,13 +2293,21 @@ fun InvestTab(
                     if (sortedRows.isEmpty()) {
                         Text("${mm.toIntOrNull() ?: 1}월에 예정된 배당락 종목이 없습니다.", fontSize = 12.5.sp, color = AppColors.Muted, modifier = Modifier.padding(vertical = 8.dp))
                     } else {
-                        sortedRows.forEach { r ->
-                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${r.name} (${r.accName})", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(r.detail, fontSize = 10.5.sp, color = AppColors.Muted)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            sortedRows.forEach { r ->
+                                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${r.name} (${r.accName})", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(r.detail, fontSize = 10.5.sp, color = AppColors.Muted)
+                                    }
+                                    Text("+${Fmt.short(r.krw)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Green)
                                 }
-                                Text("+${Fmt.short(r.krw)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Green)
                             }
                         }
                     }

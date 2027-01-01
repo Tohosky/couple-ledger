@@ -84,7 +84,7 @@ data class SavingsAccount(
     val maturityDate: String,
     val currentValue: Long,
     val priorYearDeposit: Long = 0L,
-    val priorDepositYear: Int = java.time.LocalDate.now().year,
+    val priorDepositYear: Int = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).year,
     val cashBalance: Long = 0L,
     val cashBalanceUsd: Double = 0.0,
     val brokerage: String = "",
@@ -359,9 +359,12 @@ data class DashboardState(
     val categoryRules: List<CategoryRule> = emptyList(),
     val fixedLogs: List<FixedExpenseLog> = emptyList(),
     val prevMonthSpentByCat: Map<String, Long> = emptyMap(),
+    val prevMonthTx: List<TxItem> = emptyList(),
+    val prevFixedLogs: List<FixedExpenseLog> = emptyList(),
     val rawNotifLogs: List<RawNotifLog> = emptyList(),
     val customCategories: List<CustomCategory> = emptyList(),
     val yearlySavedByAccount: Map<String, Long> = emptyMap(),
+    val cumulativeSavedByAccount: Map<String, Long> = emptyMap(),
     val holdings: List<PortfolioHolding> = emptyList(),
     val snapshots: List<PortfolioSnapshot> = emptyList(),
     val dividends: List<DividendLog> = emptyList(),
@@ -508,8 +511,10 @@ object LedgerConstants {
         return minOf(100_000_000L, 20_000_000L * years)
     }
 
-    fun isaTotalUsed(s: SavingsAccount, linkedYearlySaved: Long, selectedYear: Int): Long =
-        s.priorTotalDeposit + effectiveAnnualDeposit(s, linkedYearlySaved, selectedYear)
+    fun isaTotalUsed(s: SavingsAccount, cumulativeLinkedSaved: Long, selectedYear: Int): Long {
+        val carriedPriorYear = if (s.priorDepositYear <= selectedYear) s.priorYearDeposit else 0L
+        return s.priorTotalDeposit + carriedPriorYear + cumulativeLinkedSaved
+    }
 
     fun defaultReturnAndTax(accountType: String): Pair<Double, Double> = when (accountType) {
         "파킹CMA" -> 2.8 to 15.4

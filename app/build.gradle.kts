@@ -24,8 +24,8 @@ android {
         applicationId = "com.coupleledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 36
-        versionName = "3.7.6"
+        versionCode = 37
+        versionName = "3.7.7"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://fjuwzceabljxpchbftdu.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AAu_2ZQwICzP1LWqn_ivag_2KxQAISD\"")
@@ -33,7 +33,7 @@ android {
         buildConfigField(
             "String",
             "RELEASE_NOTES",
-            "\"• [중복·예정 알림 차단 강화] 쇼핑몰 결제완료 카톡(주문번호/결제수단)·자동이체 예정안내·결제요청 차단 및 타앱 간 동일거래 중복 판정 10분 확장\\n• [주식 매수 병합 수정] * 마스킹 계좌번호 정확 매칭 + 계좌 변경 시 기존 보유종목 자동 재매칭 + 동일 계좌·티커 무조건 평단가중 합산 반영\""
+            "\"• [재시작 현재월 고정] 다른 월을 보다 종료·재시작해도 항상 현재 월(KST)로 열리며 '이번 달' 빠른 이동 버튼 추가\\n• [공동생활비 실제지출 기본] 홈 공동생활비 도넛은 기본 실제지출만 표시(미납 고정예정 별도 안내 및 합산 토글)하고 미분류 누락 수정\\n• [정기거래 자동연결] 반복 후보·거래 수정창·길게누르기에서 정기거래 등록 시 해당 월 지출내역 자동 연결 및 완료 로그 반영\\n• [전월 대비 소비 분석] 동기간(1~D일)/월 전체 토글과 카테고리·용돈 증감 분석 카드 추가\\n• [오류 일괄 수정] 구독·정기결제 문자/흰봉투 이벤트 차단 강화, 2027 연도전환 ISA 누적납입 유지, 배우자 간 고정지출 교차매칭 방지, 반복후보 당일중복 오탐 제거\""
         )
     }
 

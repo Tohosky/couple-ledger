@@ -42,7 +42,8 @@ object NotificationParser {
         "로그인", "보안코드", "OTP", "자동이체예정", "자동이체 예정", "출금예정", "출금 예정", "포인트적립안내",
         "결제 혜택", "보너스 포인트 적립", "포인트 적립", "머니 적립",
         "한번 더 뽑기", "한 번 더 뽑기", "포인트 뽑기", "포인트뽑기", "목표환율", "목표가 도달",
-        "분배금 입금 안내", "앱이 실행중", "실행중입니다"
+        "분배금 입금 안내", "앱이 실행중", "실행중입니다",
+        "세뱃돈(흰봉투)", "흰봉투", "혜택 받기"
     )
 
     private val BUILTIN_MERCHANT_ALIASES = listOf(
@@ -442,10 +443,12 @@ object NotificationParser {
         if (Regex("(?:자동이체|출금|결제|이체)\\s*(?:될\\s*)?예정").containsMatchIn(combined)) return true
         // Block payment request prompts before actual completion (e.g. "네이버페이로 16,000원을 결제해주세요.")
         if (Regex("결제\\s*해\\s*주세요").containsMatchIn(combined)) return true
-        // Block merchant/shopping-mall order & shipping KakaoTalk/SMS confirmations (e.g. "LG전자 [결제완료 안내] ... 주문번호 ... 결제수단 : 일반결제(롯데...)")
+        // Block KakaoBank micro-event rewards (e.g. "세뱃돈(흰봉투) → 입출금통장 19원") without blocking real family gifts
+        if (Regex("세뱃돈\\s*\\([^)]*봉투\\)").containsMatchIn(combined)) return true
+        // Block merchant/shopping-mall/subscription order & billing KakaoTalk/SMS confirmations (with or without colons)
         val appLow = app.lowercase()
         if ((appLow.contains("kakao.talk") || appLow.contains("messaging")) &&
-            (Regex("주문번호\\s*[:：]|주문이\\s*(?:정상적으로\\s*)?(?:접수|완료)|결제수단\\s*[:：]|(?:제품명|상품명)\\s*[:：]").containsMatchIn(combined))
+            Regex("주문번호\\s*[:：▶·]?|주문이\\s*(?:정상적으로\\s*)?(?:접수|완료)|결제\\s*(?:수단|방법)\\s*[:：▶·\\n]|▶\\s*(?:상품명|제품명|결제\\s*금액|결제\\s*방법|결제\\s*수단|주문번호)|(?:제품명|상품명)\\s*[:：▶·\\n]|정기결제\\s*완료\\s*안내|구독\\s*중인\\s*상품|새로운\\s*구독\\s*기간").containsMatchIn(combined)
         ) return true
         return NOISE_KEYWORDS.any { combined.contains(it) }
     }

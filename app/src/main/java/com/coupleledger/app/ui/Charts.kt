@@ -25,7 +25,8 @@ data class DonutSlice(val label: String, val value: Long, val color: Color)
 fun DonutChart(
     slices: List<DonutSlice>,
     totalSpent: Long,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    centerLabel: String = "공동 실제 지출"
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.size(165.dp)) {
@@ -62,7 +63,7 @@ fun DonutChart(
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("공동 지출 합계", fontSize = 11.sp, color = AppColors.Sub, fontWeight = FontWeight.Medium)
+            Text(centerLabel, fontSize = 11.sp, color = AppColors.Sub, fontWeight = FontWeight.Medium)
             Text(Fmt.won(totalSpent), fontSize = 15.sp, color = AppColors.Text, fontWeight = FontWeight.ExtraBold)
         }
     }
