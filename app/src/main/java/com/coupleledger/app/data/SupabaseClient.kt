@@ -1679,61 +1679,120 @@ class SupabaseClient(private val cache: LocalCache) {
                 return@withContext "BROKER_SKIP"
             }
 
-            // Dedup identical pending notice within 5 minutes (also compare qty + amount so consecutive
-            // different auto-buys 1 second apart like SOL Nasdaq + KODEX S&P500 are NEVER falsely dropped!)
-            val sinceIso = Instant.ofEpochMilli(now.toEpochMilli() - 300_000L).toString()
-            val dupCheck = runCatching {
-                getJsonArray(
-                    "investment_notifications?select=id,quantity,amount_native&member_role=eq.${URLEncoder.encode(validSession.role, "UTF-8")}&event_type=eq.${URLEncoder.encode(ev.eventType, "UTF-8")}&ticker_or_name=eq.${URLEncoder.encode(ev.tickerOrName, "UTF-8")}&received_at=gte.${URLEncoder.encode(sinceIso, "UTF-8")}&limit=5",
-                    validSession.accessToken
-                )
-            }.getOrDefault(JSONArray())
-            var isBrokerDup = false
-            for (i in 0 until dupCheck.length()) {
-                val o = dupCheck.getJSONObject(i)
-                val dq = o.optDouble("quantity", 0.0)
-                val da = o.optDouble("amount_native", 0.0)
-                if (kotlin.math.abs(dq - ev.quantity) < 1e-6 && kotlin.math.abs(da - ev.amountNative) < 1.0) {
-                    isBrokerDup = true
-                    break
-                }
-            }
-            if (isBrokerDup) {
-                appendRawLog(validSession, pkg, title, body, "중복", now)
-                return@withContext "BROKER_DUP"
-            }
-
-            // Best-effort match to user's account and holding
+            // Best-effort match to user's account and holding (wildcard '*' mask aware)
             var matchedAccId = ""
             var matchedHoldId = ""
             val accArr = runCatching { getJsonArray("savings_accounts?select=id,owner,brokerage,account_mask,name", validSession.accessToken) }.getOrDefault(JSONArray())
             val otherRole = LedgerConstants.otherRole(validSession.role)
-            val maskDigits = ev.accountHint.replace(Regex("[^0-9]"), "")
+            val ownedAccIds = HashSet<String>()
             for (i in 0 until accArr.length()) {
                 val o = accArr.getJSONObject(i)
                 if (o.optString("owner") == otherRole) continue
+                val aid = o.getString("id")
+                ownedAccIds.add(aid)
                 val brk = o.optString("brokerage", "")
-                val msk = o.optString("account_mask", "").replace(Regex("[^0-9]"), "")
+                val msk = o.optString("account_mask", "")
                 val nm = o.optString("name", "")
-                if (msk.length >= 3 && maskDigits.contains(msk)) {
-                    matchedAccId = o.getString("id"); break
-                }
-                if (matchedAccId.isEmpty() && ev.brokerage.isNotEmpty() && (brk.contains(ev.brokerage.take(3)) || nm.contains(ev.brokerage.take(3)))) {
-                    matchedAccId = o.getString("id")
-                }
-            }
-            val holdArr = runCatching { getJsonArray("portfolio_holdings?select=id,account_id,ticker,name,aliases", validSession.accessToken) }.getOrDefault(JSONArray())
-            val keyLow = ev.tickerOrName.lowercase()
-            for (i in 0 until holdArr.length()) {
-                val o = holdArr.getJSONObject(i)
-                val tk = o.optString("ticker", "").lowercase()
-                val nm = o.optString("name", "").lowercase()
-                val al = o.optString("aliases", "").lowercase()
-                if (tk == keyLow || (tk.length >= 2 && keyLow.contains(tk)) || (nm.length >= 2 && (nm.contains(keyLow) || keyLow.contains(nm))) || al.split(",").map { it.trim() }.any { it.length >= 2 && keyLow.contains(it) }) {
-                    matchedHoldId = o.getString("id")
-                    if (matchedAccId.isEmpty()) matchedAccId = o.getString("account_id")
+                if (ev.accountHint.isNotBlank() && msk.isNotBlank() && LedgerConstants.matchesAccountMask(ev.accountHint, msk)) {
+                    matchedAccId = aid
                     break
                 }
+                if (matchedAccId.isEmpty() && ev.brokerage.isNotEmpty() && (brk.contains(ev.brokerage.take(3)) || nm.contains(ev.brokerage.take(3)))) {
+                    matchedAccId = aid
+                }
+            }
+
+            val holdArr = runCatching { getJsonArray("portfolio_holdings?select=id,account_id,ticker,market,name,currency,quantity,avg_price,aliases", validSession.accessToken) }.getOrDefault(JSONArray())
+            val ownedHoldings = mutableListOf<PortfolioHolding>()
+            for (i in 0 until holdArr.length()) {
+                val o = holdArr.getJSONObject(i)
+                val aid = o.optString("account_id", "")
+                if (ownedAccIds.isNotEmpty() && !ownedAccIds.contains(aid)) continue
+                ownedHoldings.add(
+                    PortfolioHolding(
+                        id = o.getString("id"),
+                        accountId = aid,
+                        ticker = o.optString("ticker", ""),
+                        market = o.optString("market", "KR"),
+                        name = o.optString("name", ""),
+                        currency = o.optString("currency", "KRW"),
+                        quantity = o.optDouble("quantity", 0.0),
+                        avgPrice = o.optDouble("avg_price", 0.0),
+                        aliases = o.optString("aliases", "")
+                    )
+                )
+            }
+            if (matchedAccId.isNotEmpty()) {
+                LedgerConstants.findMatchingHolding(matchedAccId, ev.tickerOrName, ownedHoldings)?.let {
+                    matchedHoldId = it.id
+                }
+            }
+            if (matchedHoldId.isEmpty()) {
+                for (aid in ownedAccIds) {
+                    val found = LedgerConstants.findMatchingHolding(aid, ev.tickerOrName, ownedHoldings)
+                    if (found != null) {
+                        matchedHoldId = found.id
+                        if (matchedAccId.isEmpty()) matchedAccId = found.accountId
+                        break
+                    }
+                }
+            }
+
+            // Dedup identical pending notice within 5 minutes (also merge richer KakaoTalk/SMS info onto earlier app push)
+            val sinceIso = Instant.ofEpochMilli(now.toEpochMilli() - 300_000L).toString()
+            val dupCheck = runCatching {
+                getJsonArray(
+                    "investment_notifications?select=id,ticker_or_name,account_hint,matched_account_id,matched_holding_id,quantity,amount_native,brokerage,status&member_role=eq.${URLEncoder.encode(validSession.role, "UTF-8")}&event_type=eq.${URLEncoder.encode(ev.eventType, "UTF-8")}&received_at=gte.${URLEncoder.encode(sinceIso, "UTF-8")}&limit=10",
+                    validSession.accessToken
+                )
+            }.getOrDefault(JSONArray())
+            var dupExisting: JSONObject? = null
+            for (i in 0 until dupCheck.length()) {
+                val o = dupCheck.getJSONObject(i)
+                val dq = o.optDouble("quantity", 0.0)
+                val da = o.optDouble("amount_native", 0.0)
+                if (kotlin.math.abs(dq - ev.quantity) >= 1e-6 || kotlin.math.abs(da - ev.amountNative) >= 1.0) continue
+                val dBrk = o.optString("brokerage", "")
+                val dTk = o.optString("ticker_or_name", "")
+                val sameBroker = ev.brokerage.isEmpty() || dBrk.isEmpty() || dBrk == ev.brokerage
+                val sameOrGenericTk = dTk.equals(ev.tickerOrName, ignoreCase = true) ||
+                    dTk == "확인 필요 종목" || ev.tickerOrName == "확인 필요 종목" ||
+                    (sameBroker && (dTk.contains(ev.tickerOrName, true) || ev.tickerOrName.contains(dTk, true)))
+                if (sameBroker && sameOrGenericTk) {
+                    dupExisting = o
+                    break
+                }
+            }
+            if (dupExisting != null) {
+                if (dupExisting.optString("status") == "대기") {
+                    val patch = JSONObject()
+                    val oldTk = dupExisting.optString("ticker_or_name", "")
+                    val oldHint = dupExisting.optString("account_hint", "")
+                    val oldHold = if (dupExisting.isNull("matched_holding_id")) "" else dupExisting.optString("matched_holding_id", "")
+                    if ((oldTk == "확인 필요 종목" || oldTk.length > ev.tickerOrName.length) && ev.tickerOrName != "확인 필요 종목") {
+                        patch.put("ticker_or_name", ev.tickerOrName.take(60))
+                    }
+                    if (oldHint.isBlank() && ev.accountHint.isNotBlank()) {
+                        patch.put("account_hint", ev.accountHint)
+                    }
+                    if (matchedAccId.isNotEmpty() && (oldHint.isBlank() || dupExisting.isNull("matched_account_id"))) {
+                        patch.put("matched_account_id", matchedAccId)
+                    }
+                    if (matchedHoldId.isNotEmpty() && (oldHold.isBlank() || oldHint.isBlank())) {
+                        patch.put("matched_holding_id", matchedHoldId)
+                    }
+                    if (patch.length() > 0) {
+                        runCatching {
+                            patchRest(
+                                "investment_notifications?id=eq.${URLEncoder.encode(dupExisting.getString("id"), "UTF-8")}",
+                                patch,
+                                validSession.accessToken
+                            )
+                        }
+                    }
+                }
+                appendRawLog(validSession, pkg, title, body, "중복", now)
+                return@withContext "BROKER_DUP"
             }
 
             val id = "INV_${idFmt.format(now)}_${UUID.randomUUID().toString().take(4)}"
@@ -1771,88 +1830,118 @@ class SupabaseClient(private val cache: LocalCache) {
         amountNative: Double,
         fxRate: Double,
         overrideTicker: String? = null
-    ) = withContext(Dispatchers.IO) {
-        val session = ensureValidSession()
-        val nowIso = Instant.now().toString()
-        val today = dateFmt.format(Instant.now())
+    ) = ingestMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val session = ensureValidSession()
+            val nowIso = Instant.now().toString()
+            val today = dateFmt.format(Instant.now())
 
-        if (notif.eventType == "분배금") {
-            val h = holdingId?.let { hid -> existingHoldings.firstOrNull { it.id == hid } }
-            val krwAmt = kotlin.math.round(amountNative * (if (notif.currency == "USD") fxRate else 1.0)).toLong()
-            addDividendLog(
-                DividendLog(
-                    id = "",
-                    accountId = accountId,
-                    holdingId = h?.id.orEmpty(),
-                    paidDate = today,
-                    month = today.take(7),
-                    ticker = h?.ticker ?: notif.tickerOrName,
-                    name = h?.name ?: notif.tickerOrName,
-                    currency = notif.currency,
-                    amountNative = amountNative,
-                    amountKrw = krwAmt,
-                    fxRate = if (notif.currency == "USD") fxRate else 1.0,
-                    memo = notif.brokerage,
-                    source = "알림"
-                )
-            )
-        } else {
-            val h = holdingId?.let { hid -> existingHoldings.firstOrNull { it.id == hid } }
-            if (h != null) {
-                val enc = URLEncoder.encode(h.id, "UTF-8")
-                if (notif.eventType == "매수") {
-                    val newQty = h.quantity + qty
-                    val newAvg = if (newQty > 0.0) ((h.quantity * h.avgPrice) + (qty * unitPrice)) / newQty else unitPrice
-                    patchRest(
-                        "portfolio_holdings?id=eq.$enc",
-                        JSONObject().apply {
-                            put("quantity", newQty)
-                            put("avg_price", newAvg)
-                            put("updated_at", nowIso)
-                        },
-                        session.accessToken
-                    )
-                } else {
-                    val newQty = (h.quantity - qty).coerceAtLeast(0.0)
-                    patchRest(
-                        "portfolio_holdings?id=eq.$enc",
-                        JSONObject().apply {
-                            put("quantity", newQty)
-                            put("updated_at", nowIso)
-                        },
-                        session.accessToken
+            // Always read fresh holdings in target account from Supabase so rapid back-to-back applies
+            // or stale UI state never miss an existing holding or miscalculate weighted averages.
+            val encAcc = URLEncoder.encode(accountId, "UTF-8")
+            val freshAccHoldings = runCatching {
+                val arr = getJsonArray("portfolio_holdings?select=*&account_id=eq.$encAcc", session.accessToken)
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    PortfolioHolding(
+                        id = o.getString("id"),
+                        accountId = o.getString("account_id"),
+                        ticker = o.optString("ticker", ""),
+                        market = o.optString("market", "KR"),
+                        name = o.optString("name", ""),
+                        currency = o.optString("currency", "KRW"),
+                        quantity = o.optDouble("quantity", 0.0),
+                        avgPrice = o.optDouble("avg_price", 0.0),
+                        targetWeight = o.optDouble("target_weight", 0.0),
+                        lastPrice = o.optDouble("last_price", 0.0),
+                        prevClose = o.optDouble("prev_close", 0.0),
+                        aliases = o.optString("aliases", "")
                     )
                 }
-            } else if (notif.eventType == "매수") {
-                val isUs = notif.currency == "USD"
-                val rawTk = overrideTicker?.takeIf { it.isNotBlank() } ?: notif.tickerOrName
-                val normTk = LedgerConstants.normalizeTicker(rawTk)
-                saveHolding(
-                    PortfolioHolding(
+            }.getOrElse { existingHoldings.filter { it.accountId == accountId } }
+
+            val resolvedHolding = holdingId?.let { hid ->
+                freshAccHoldings.firstOrNull { it.id == hid }
+            } ?: LedgerConstants.findMatchingHolding(accountId, notif.tickerOrName, freshAccHoldings, overrideTicker)
+
+            if (notif.eventType == "분배금") {
+                val krwAmt = kotlin.math.round(amountNative * (if (notif.currency == "USD") fxRate else 1.0)).toLong()
+                addDividendLog(
+                    DividendLog(
                         id = "",
                         accountId = accountId,
-                        ticker = if (isUs) normTk.take(12) else normTk,
-                        market = if (isUs) "US" else "KR",
-                        name = notif.tickerOrName,
+                        holdingId = resolvedHolding?.id.orEmpty(),
+                        paidDate = today,
+                        month = today.take(7),
+                        ticker = resolvedHolding?.ticker ?: notif.tickerOrName,
+                        name = resolvedHolding?.name ?: notif.tickerOrName,
                         currency = notif.currency,
-                        quantity = qty,
-                        avgPrice = unitPrice
-                    ),
-                    isNew = true
+                        amountNative = amountNative,
+                        amountKrw = krwAmt,
+                        fxRate = if (notif.currency == "USD") fxRate else 1.0,
+                        memo = notif.brokerage,
+                        source = "알림"
+                    )
                 )
+            } else {
+                if (resolvedHolding != null) {
+                    val enc = URLEncoder.encode(resolvedHolding.id, "UTF-8")
+                    if (notif.eventType == "매수") {
+                        val newQty = resolvedHolding.quantity + qty
+                        val newAvg = if (newQty > 0.0) {
+                            ((resolvedHolding.quantity * resolvedHolding.avgPrice) + (qty * unitPrice)) / newQty
+                        } else unitPrice
+                        patchRest(
+                            "portfolio_holdings?id=eq.$enc",
+                            JSONObject().apply {
+                                put("quantity", newQty)
+                                put("avg_price", newAvg)
+                                put("updated_at", nowIso)
+                            },
+                            session.accessToken
+                        )
+                    } else {
+                        val newQty = (resolvedHolding.quantity - qty).coerceAtLeast(0.0)
+                        patchRest(
+                            "portfolio_holdings?id=eq.$enc",
+                            JSONObject().apply {
+                                put("quantity", newQty)
+                                put("updated_at", nowIso)
+                            },
+                            session.accessToken
+                        )
+                    }
+                } else if (notif.eventType == "매수") {
+                    val isUs = notif.currency == "USD"
+                    val rawTk = overrideTicker?.takeIf { it.isNotBlank() } ?: notif.tickerOrName
+                    val normTk = LedgerConstants.normalizeTicker(rawTk)
+                    saveHolding(
+                        PortfolioHolding(
+                            id = "",
+                            accountId = accountId,
+                            ticker = if (isUs) normTk.take(12) else normTk,
+                            market = if (isUs) "US" else "KR",
+                            name = notif.tickerOrName,
+                            currency = notif.currency,
+                            quantity = qty,
+                            avgPrice = unitPrice
+                        ),
+                        isNew = true
+                    )
+                }
             }
-        }
 
-        val encN = URLEncoder.encode(notif.id, "UTF-8")
-        patchRest(
-            "investment_notifications?id=eq.$encN",
-            JSONObject().apply {
-                put("status", "반영")
-                put("matched_account_id", accountId)
-                if (!holdingId.isNullOrBlank()) put("matched_holding_id", holdingId)
-            },
-            session.accessToken
-        )
+            val encN = URLEncoder.encode(notif.id, "UTF-8")
+            patchRest(
+                "investment_notifications?id=eq.$encN",
+                JSONObject().apply {
+                    put("status", "반영")
+                    put("matched_account_id", accountId)
+                    if (resolvedHolding != null) put("matched_holding_id", resolvedHolding.id)
+                },
+                session.accessToken
+            )
+        }
     }
 
     suspend fun ignoreInvestmentNotification(id: String) = withContext(Dispatchers.IO) {
@@ -2105,9 +2194,12 @@ class SupabaseClient(private val cache: LocalCache) {
             }
         }
 
-        val sinceIso = Instant.ofEpochMilli(nowMs - 90_000L).toString()
+        val isMsgOrRelay = isRelayOnlyApp || pkg.lowercase().let {
+            it.contains("kakao.talk") || it.contains("messaging")
+        }
+        val sinceIso = Instant.ofEpochMilli(nowMs - 600_000L).toString()
         val dupCheck = getJsonArray(
-            "transactions?select=id,merchant,payment_method,category,confirm_status&member_role=eq.${URLEncoder.encode(validSession.role, "UTF-8")}&tx_type=eq.${URLEncoder.encode(parsed.txType, "UTF-8")}&amount=eq.${parsed.amount}&occurred_at=gte.${URLEncoder.encode(sinceIso, "UTF-8")}&limit=10",
+            "transactions?select=id,merchant,payment_method,category,confirm_status,occurred_at&member_role=eq.${URLEncoder.encode(validSession.role, "UTF-8")}&tx_type=eq.${URLEncoder.encode(parsed.txType, "UTF-8")}&amount=eq.${parsed.amount}&occurred_at=gte.${URLEncoder.encode(sinceIso, "UTF-8")}&limit=10",
             validSession.accessToken
         )
         var matchedDupObj: JSONObject? = null
@@ -2116,11 +2208,15 @@ class SupabaseClient(private val cache: LocalCache) {
             val dObj = dupCheck.getJSONObject(i)
             val prevMerc = dObj.optString("merchant", "")
             val prevPm = dObj.optString("payment_method", "")
-            val prevIsPay = Regex("(네이버페이|카카오페이|토스페이|페이코)").containsMatchIn(prevPm)
+            val ageMs = nowMs - runCatching { Instant.parse(dObj.optString("occurred_at")).toEpochMilli() }.getOrDefault(nowMs)
+            val prevIsPay = Regex("(네이버페이|카카오페이|토스페이|페이코|카카오톡|문자메시지)").containsMatchIn(prevPm)
+            val sameNonProxySource = !isMsgOrRelay && !prevIsPay && prevPm.equals(bestMethod, ignoreCase = true)
+            val withinWindow = if (sameNonProxySource) ageMs in 0..90_000L else ageMs in 0..600_000L
+            if (!withinWindow) continue
             val similar = NotificationParser.isMerchantSimilar(prevMerc, parsed.merchant)
             val oneSideMissing = NotificationParser.normalizeMerchantKey(prevMerc).isEmpty() || parsedMerchantKey.isEmpty()
             val prevOpaque = NotificationParser.isOpaquePgMerchant(prevMerc)
-            if (similar || ((isRelayOnlyApp != prevIsPay) && (oneSideMissing || prevOpaque || NotificationParser.isOpaquePgMerchant(parsed.merchant)))) {
+            if (similar || ((isMsgOrRelay != prevIsPay) && (oneSideMissing || prevOpaque || NotificationParser.isOpaquePgMerchant(parsed.merchant)))) {
                 matchedDupObj = dObj
                 matchedPrevIsPay = prevIsPay
                 break
@@ -2131,9 +2227,9 @@ class SupabaseClient(private val cache: LocalCache) {
             val prevCat = matchedDupObj.optString("category", "미분류")
             val prevId = matchedDupObj.optString("id", "")
             val patch = JSONObject()
-            // Direction A: Pay arrived first (real merchant, pay method), Card arrives second (real card, opaque PG)
-            val incomingIsRealCard = !isRelayOnlyApp && bestMethod.isNotBlank() &&
-                !Regex("(네이버페이|카카오페이|토스페이|페이코)").containsMatchIn(bestMethod)
+            // Direction A: Pay/KakaoTalk arrived first (real merchant, pay/msg method), Card arrives second (real card)
+            val incomingIsRealCard = !isMsgOrRelay && bestMethod.isNotBlank() &&
+                !Regex("(네이버페이|카카오페이|토스페이|페이코|카카오톡|문자메시지)").containsMatchIn(bestMethod)
             if (matchedPrevIsPay && incomingIsRealCard) {
                 patch.put("payment_method", bestMethod)
             }

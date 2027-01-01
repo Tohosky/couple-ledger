@@ -562,7 +562,11 @@ fun InvNotifReviewDialog(
                         items.forEach { n ->
                             var accId by remember(n.id) { mutableStateOf(n.matchedAccountId.ifBlank { editableAccounts.firstOrNull()?.id.orEmpty() }) }
                             val accH = holdings.filter { it.accountId == accId }
-                            var holdId by remember(n.id) { mutableStateOf(n.matchedHoldingId) }
+                            var holdId by remember(n.id) {
+                                val initHold = n.matchedHoldingId.takeIf { hid -> hid.isNotBlank() && holdings.any { it.id == hid && it.accountId == accId } }
+                                    ?: LedgerConstants.findMatchingHolding(accId, n.tickerOrName, holdings)?.id.orEmpty()
+                                mutableStateOf(initHold)
+                            }
                             var customTicker by remember(n.id) { mutableStateOf(LedgerConstants.normalizeTicker(n.tickerOrName)) }
                             var qtyStr by remember(n.id) { mutableStateOf(stripTrailingZeros(n.quantity)) }
                             var priceStr by remember(n.id) { mutableStateOf(stripTrailingZeros(n.unitPrice)) }
@@ -594,7 +598,11 @@ fun InvNotifReviewDialog(
                                     if (editableAccounts.isNotEmpty()) {
                                         DropdownField("반영할 계좌", curAccLabel, accLabels) { lbl ->
                                             val idx = accLabels.indexOf(lbl)
-                                            if (idx >= 0) { accId = editableAccounts[idx].id; holdId = "" }
+                                            if (idx >= 0) {
+                                                val nextAccId = editableAccounts[idx].id
+                                                accId = nextAccId
+                                                holdId = LedgerConstants.findMatchingHolding(nextAccId, n.tickerOrName, holdings)?.id.orEmpty()
+                                            }
                                         }
                                     }
                                     DropdownField("종목 매칭", curHoldLabel, holdLabels) { lbl ->

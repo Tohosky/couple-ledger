@@ -24,8 +24,8 @@ android {
         applicationId = "com.coupleledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "3.7.5"
+        versionCode = 36
+        versionName = "3.7.6"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://fjuwzceabljxpchbftdu.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AAu_2ZQwICzP1LWqn_ivag_2KxQAISD\"")
@@ -33,7 +33,7 @@ android {
         buildConfigField(
             "String",
             "RELEASE_NOTES",
-            "\"• [모달 하단 잘림·3버튼 겹침 재수정] currentWindowMetrics + 실시간 Inset 리스너 + 투명 전체화면 Dialog 윈도우 + 하단 최소 안전 여백 강화 (갤럭시 S23 3버튼 · S25 울트라 제스처 모두 대응)\""
+            "\"• [중복·예정 알림 차단 강화] 쇼핑몰 결제완료 카톡(주문번호/결제수단)·자동이체 예정안내·결제요청 차단 및 타앱 간 동일거래 중복 판정 10분 확장\\n• [주식 매수 병합 수정] * 마스킹 계좌번호 정확 매칭 + 계좌 변경 시 기존 보유종목 자동 재매칭 + 동일 계좌·티커 무조건 평단가중 합산 반영\""
         )
     }
 

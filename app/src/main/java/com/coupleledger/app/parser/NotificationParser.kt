@@ -35,11 +35,11 @@ object NotificationParser {
     private val PAY_DUP_CARD_REGEX = Regex("(?s).*(신한|국민|KB|현대|삼성|롯데|우리|하나|BC|농협|체크카드|신용카드).*")
 
     private val NOISE_KEYWORDS = listOf(
-        "이벤트", "쿠폰", "청구서", "결제예정", "인증번호",
+        "이벤트", "쿠폰", "청구서", "결제예정", "결제 예정", "인증번호",
         "광고", "(광고)", "혜택", "프로모션", "출석체크", "당첨",
         "명세서", "한도상향", "대출안내", "대출상담", "대출한도", "대출광고", "대출모집",
         "금리안내", "만기안내",
-        "로그인", "보안코드", "OTP", "자동이체예정", "포인트적립안내",
+        "로그인", "보안코드", "OTP", "자동이체예정", "자동이체 예정", "출금예정", "출금 예정", "포인트적립안내",
         "결제 혜택", "보너스 포인트 적립", "포인트 적립", "머니 적립",
         "한번 더 뽑기", "한 번 더 뽑기", "포인트 뽑기", "포인트뽑기", "목표환율", "목표가 도달",
         "분배금 입금 안내", "앱이 실행중", "실행중입니다"
@@ -63,6 +63,7 @@ object NotificationParser {
         "이마트에브리데이" to "이마트",
         "에스케이텔레콤" to "SK텔레콤",
         "엘지유플러스" to "LG유플러스",
+        "엘지전자" to "LG전자",
         "에프알엘코리아" to "유니클로",
         "컬리페이" to "컬리",
         "쿠팡(쿠페이)" to "쿠팡",
@@ -323,10 +324,12 @@ object NotificationParser {
             .lastOrNull()
             .orEmpty()
         val knownCoinName = Regex("(비트코인|이더리움|솔라나|리플|도지코인|테더)").find(full)?.groupValues?.get(1).orEmpty()
+        val meritzPushName = Regex("\\d{1,2}:\\d{2}\\s+(.+?)\\s+[\\d,]+(?:\\.\\d+)?\\s*(?:주|개)").find(full)?.groupValues?.get(1)?.trim().orEmpty()
         val tickerOrName = when {
             tickerFromParen.isNotEmpty() -> tickerFromParen
             labelName.isNotEmpty() -> labelName.replace(Regex("\\s+"), " ").take(40)
             knownCoinName.isNotEmpty() -> knownCoinName
+            meritzPushName.isNotEmpty() -> meritzPushName.replace(Regex("\\s+"), " ").take(40)
             else -> Regex("(?:매수|매도)\\s*(?:체결)?\\s*[:：]?\\s*([가-힣A-Za-z0-9&+\\- ]{2,28})\\s+\\d").find(full)?.groupValues?.get(1)?.trim().orEmpty()
                 .ifEmpty { "확인 필요 종목" }
         }
@@ -435,6 +438,15 @@ object NotificationParser {
         if (Regex("포인트\\s*[\\d,]+\\s*원이?\\s*적립").containsMatchIn(combined)) return true
         // Block Toss/brokerage stock price move alerts (e.g. "올릭스 📈 주식 가격이 5% 올랐어요(112,000원)")
         if (Regex("(?:주식\\s*가격이|주가가|시세가|목표가|지정가).*(?:올랐어요|내렸어요|도달|상승|하락)").containsMatchIn(combined)) return true
+        // Block scheduled auto-transfer / upcoming withdrawal notices (e.g. "자동이체 예정안내 / 총 20,000원이 출금될 예정이에요")
+        if (Regex("(?:자동이체|출금|결제|이체)\\s*(?:될\\s*)?예정").containsMatchIn(combined)) return true
+        // Block payment request prompts before actual completion (e.g. "네이버페이로 16,000원을 결제해주세요.")
+        if (Regex("결제\\s*해\\s*주세요").containsMatchIn(combined)) return true
+        // Block merchant/shopping-mall order & shipping KakaoTalk/SMS confirmations (e.g. "LG전자 [결제완료 안내] ... 주문번호 ... 결제수단 : 일반결제(롯데...)")
+        val appLow = app.lowercase()
+        if ((appLow.contains("kakao.talk") || appLow.contains("messaging")) &&
+            (Regex("주문번호\\s*[:：]|주문이\\s*(?:정상적으로\\s*)?(?:접수|완료)|결제수단\\s*[:：]|(?:제품명|상품명)\\s*[:：]").containsMatchIn(combined))
+        ) return true
         return NOISE_KEYWORDS.any { combined.contains(it) }
     }
 

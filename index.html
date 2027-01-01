@@ -2795,21 +2795,89 @@
         closeModal(); toast("배당 기록 저장 완료"); await refreshAll();
       } catch (err) { toast(err.message, true); }
     }
+    function findMatchingHoldingWeb(accId, tickerOrName, holdings, overrideTicker = "") {
+      if (!accId) return null;
+      const accH = (holdings || []).filter(h => h.account_id === accId);
+      if (!accH.length) return null;
+      const rawCands = [];
+      if (String(overrideTicker || "").trim()) rawCands.push(String(overrideTicker).trim());
+      const trimmed = String(tickerOrName || "").trim();
+      if (trimmed) {
+        rawCands.push(trimmed);
+        for (const m of trimmed.matchAll(/\(([A-Z]{1,6}(?:\.[A-Z]{1,2})?|[0-9][0-9A-Z]{5})\)/g)) {
+          rawCands.push(m[1]);
+        }
+      }
+      const normTks = [...new Set(rawCands.map(normTicker).filter(Boolean))];
+      const compactKeys = [...new Set(rawCands.map(s => s.toLowerCase().replace(/\s+/g, "")).filter(s => s.length >= 2))];
+      for (const cand of normTks) {
+        const hit = accH.find(h => normTicker(h.ticker) === cand);
+        if (hit) return hit;
+      }
+      for (const key of compactKeys) {
+        const hit = accH.find(h => {
+          const hn = String(h.name || "").toLowerCase().replace(/\s+/g, "");
+          const als = String(h.aliases || "").split(",").map(a => a.trim().toLowerCase().replace(/\s+/g, "")).filter(Boolean);
+          return hn === key || als.includes(key);
+        });
+        if (hit) return hit;
+      }
+      for (const key of compactKeys) {
+        if (key === "확인필요종목") continue;
+        const hit = accH.find(h => {
+          const hn = String(h.name || "").toLowerCase().replace(/\s+/g, "");
+          const als = String(h.aliases || "").split(",").map(a => a.trim().toLowerCase().replace(/\s+/g, "")).filter(Boolean);
+          return (hn.length >= 2 && (hn.includes(key) || key.includes(hn))) ||
+            als.some(a => a.length >= 2 && (a.includes(key) || key.includes(a)));
+        });
+        if (hit) return hit;
+      }
+      return null;
+    }
+    function onInvNotifAccChange(id) {
+      const n = state.data.invNotifs.find(x => x.id === id);
+      if (!n) return;
+      const accId = document.getElementById(`inAcc_${id}`)?.value || "";
+      const holdSel = document.getElementById(`inHold_${id}`);
+      if (!holdSel) return;
+      const accH = state.data.holdings.filter(h => h.account_id === accId);
+      const matched = findMatchingHoldingWeb(accId, n.ticker_or_name, accH);
+      const emptyLbl = n.event_type === "매수" ? "신규 종목으로 추가" : "연결 안 함";
+      holdSel.innerHTML = `<option value="">${emptyLbl}</option>` +
+        accH.map(h => `<option value="${esc(h.id)}">${esc(h.name)} (${esc(h.ticker)})</option>`).join("");
+      holdSel.value = matched ? matched.id : "";
+      onInvNotifHoldChange(id);
+    }
+    function onInvNotifHoldChange(id) {
+      const wrap = document.getElementById(`inTkWrap_${id}`);
+      const holdSel = document.getElementById(`inHold_${id}`);
+      if (wrap && holdSel) wrap.style.display = holdSel.value ? "none" : "block";
+    }
     function openInvNotifModal() {
       const other = otherRole(state.session.role);
       const accs = state.data.savings.filter(s => s.owner !== other && isInvestType(s.account_type));
       showModal(`
         <div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">증권사 알림 확인 대기</h3><button onclick="closeModal()" class="text-xl text-[#8B95A1]">✕</button></div>
         <div class="space-y-3">
-          ${state.data.invNotifs.map(n => `
+          ${state.data.invNotifs.map(n => {
+            const initAccId = (accs.some(a => a.id === n.matched_account_id) ? n.matched_account_id : accs[0]?.id) || "";
+            const accH = state.data.holdings.filter(h => h.account_id === initAccId);
+            const initHold = accH.find(h => h.id === n.matched_holding_id) || findMatchingHoldingWeb(initAccId, n.ticker_or_name, accH);
+            const initHoldId = initHold ? initHold.id : "";
+            const emptyLbl = n.event_type === "매수" ? "신규 종목으로 추가" : "연결 안 함";
+            return `
             <div class="bg-[#F3F5F7] rounded-xl p-3 space-y-2">
               <div class="flex justify-between text-[12px]"><span class="badge bg-[#FFF8E6] text-[#D97706]">${esc(n.event_type)}</span><span class="text-[#8B95A1]">${kstDateTime(n.received_at)}</span></div>
               <div class="font-bold">${esc(n.ticker_or_name)} · ${esc(n.currency)}</div>
               <div class="text-[11.5px] text-[#6B7684]">${esc(n.brokerage)} ${esc(n.account_hint)}</div>
-              <select id="inAcc_${esc(n.id)}" class="inp py-1.5 text-[12.5px]">${accs.map(a=>`<option value="${esc(a.id)}" ${n.matched_account_id===a.id?'selected':''}>${esc(a.name)}</option>`).join("")}</select>
+              <select id="inAcc_${esc(n.id)}" onchange="onInvNotifAccChange('${esc(n.id)}')" class="inp py-1.5 text-[12.5px]">${accs.map(a=>`<option value="${esc(a.id)}" ${initAccId===a.id?'selected':''}>${esc(a.name)}</option>`).join("")}</select>
+              <select id="inHold_${esc(n.id)}" onchange="onInvNotifHoldChange('${esc(n.id)}')" class="inp py-1.5 text-[12.5px]">
+                <option value="">${emptyLbl}</option>
+                ${accH.map(h=>`<option value="${esc(h.id)}" ${initHoldId===h.id?'selected':''}>${esc(h.name)} (${esc(h.ticker)})</option>`).join("")}
+              </select>
               ${n.event_type === "분배금"
                 ? `<div><label class="text-[11px] text-[#6B7684]">수령액 (${esc(n.currency)})</label><input id="inAmt_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.amount_native || 0)}" /></div>`
-                : `${n.event_type === "매수" && !n.matched_holding_id ? `<div><label class="text-[11px] text-[#6B7684]">신규 종목코드/티커 ${n.currency === "USD" ? "(미국 티커)" : "(KRX 6자리 코드 필수)"}</label><input id="inTk_${esc(n.id)}" class="inp py-1" value="${esc(normTicker(n.ticker_or_name))}" placeholder="${n.currency === "USD" ? "예: TLT" : "예: 0091C0"}" /></div>` : ""}
+                : `${n.event_type === "매수" ? `<div id="inTkWrap_${esc(n.id)}" style="display:${initHoldId ? 'none' : 'block'}"><label class="text-[11px] text-[#6B7684]">신규 종목코드/티커 ${n.currency === "USD" ? "(미국 티커)" : "(KRX 6자리 코드 필수)"}</label><input id="inTk_${esc(n.id)}" class="inp py-1" value="${esc(normTicker(n.ticker_or_name))}" placeholder="${n.currency === "USD" ? "예: TLT" : "예: 0091C0"}" /></div>` : ""}
                    <div class="grid grid-cols-2 gap-2">
                     <div><label class="text-[11px] text-[#6B7684]">수량</label><input id="inQty_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.quantity || 0)}" /></div>
                     <div><label class="text-[11px] text-[#6B7684]">단가 (${esc(n.currency)})</label><input id="inPx_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.unit_price || 0)}" /></div>
@@ -2819,7 +2887,8 @@
                 <button data-id="${esc(n.id)}" onclick="applyInvNotif(this.dataset.id)" class="btn btn-primary flex-1">반영</button>
               </div>
             </div>
-          `).join("") || `<div class="text-center text-[#8B95A1] py-6">대기 중인 알림이 없습니다.</div>`}
+          `;
+          }).join("") || `<div class="text-center text-[#8B95A1] py-6">대기 중인 알림이 없습니다.</div>`}
         </div>
       `);
     }
@@ -2828,19 +2897,26 @@
       if (!n) return;
       const accId = document.getElementById(`inAcc_${id}`)?.value;
       if (!accId) return toast("계좌를 먼저 선택해 주세요.", true);
+      const selectedHoldId = document.getElementById(`inHold_${id}`)?.value || "";
+      const rawTkInput = document.getElementById(`inTk_${id}`)?.value ?? n.ticker_or_name;
       try {
+        const freshAccHoldings = await rest(`portfolio_holdings?select=*&account_id=eq.${encodeURIComponent(accId)}`).catch(() =>
+          state.data.holdings.filter(x => x.account_id === accId)
+        );
+        const h = (selectedHoldId ? freshAccHoldings.find(x => x.id === selectedHoldId) : null) ||
+          findMatchingHoldingWeb(accId, n.ticker_or_name, freshAccHoldings, rawTkInput);
+
         if (n.event_type === "분배금") {
           const amtNative = Number(document.getElementById(`inAmt_${id}`)?.value ?? n.amount_native) || 0;
           const dStr = todayStr();
           await rest("dividend_logs", "POST", {
-            id: uid("DV"), account_id: accId, holding_id: n.matched_holding_id || null,
-            paid_date: dStr, month: dStr.slice(0, 7), ticker: n.ticker_or_name, name: n.ticker_or_name,
+            id: uid("DV"), account_id: accId, holding_id: h?.id || null,
+            paid_date: dStr, month: dStr.slice(0, 7), ticker: h?.ticker || n.ticker_or_name, name: h?.name || n.ticker_or_name,
             currency: n.currency, amount_native: amtNative,
             amount_krw: Math.round(amtNative * (n.currency === "USD" ? state.data.fxRate : 1)),
             fx_rate: n.currency === "USD" ? state.data.fxRate : 1, memo: n.brokerage || "", source: "알림"
           });
         } else {
-          const h = state.data.holdings.find(x => x.id === n.matched_holding_id);
           const q = Number(document.getElementById(`inQty_${id}`)?.value ?? n.quantity) || 0;
           const p = Number(document.getElementById(`inPx_${id}`)?.value ?? n.unit_price) || 0;
           if (q <= 0) return toast("수량은 0보다 커야 합니다.", true);
@@ -2854,8 +2930,7 @@
             }
           } else if (n.event_type === "매수") {
             const isUs = n.currency === "USD";
-            const rawTk = document.getElementById(`inTk_${id}`)?.value ?? n.ticker_or_name;
-            const normTk = normTicker(rawTk);
+            const normTk = normTicker(rawTkInput);
             if (!isUs && !isValidKrTicker(normTk)) {
               return toast("신규 국내 종목코드는 6자리 KRX 코드여야 합니다. (예: 005930, 0091C0)", true);
             }
@@ -2868,7 +2943,7 @@
           }
         }
         const notifPatch = { status: "반영", matched_account_id: accId };
-        if (n.matched_holding_id) notifPatch.matched_holding_id = n.matched_holding_id;
+        if (h?.id) notifPatch.matched_holding_id = h.id;
         await rest(`investment_notifications?id=eq.${encodeURIComponent(id)}`, "PATCH", notifPatch);
         closeModal(); toast(`'${n.ticker_or_name}' ${n.event_type} 반영 완료!`); await refreshAll();
       } catch (err) { toast(err.message, true); }

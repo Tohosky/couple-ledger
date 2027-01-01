@@ -407,6 +407,80 @@ object LedgerConstants {
     fun isValidKrTicker(ticker: String): Boolean =
         KRX_CODE_REGEX.matches(normalizeTicker(ticker))
 
+    fun matchesAccountMask(accountHint: String, savedMask: String): Boolean {
+        val hClean = accountHint.replace(Regex("[^0-9*]"), "")
+        val mClean = savedMask.replace(Regex("[^0-9*]"), "")
+        val hDigits = hClean.replace("*", "")
+        val mDigits = mClean.replace("*", "")
+        if (hDigits.length < 3 || mDigits.length < 3) return false
+        if (hClean == mClean) return true
+        if (!hClean.contains("*") && !mClean.contains("*")) {
+            return hDigits.contains(mDigits) || mDigits.contains(hDigits)
+        }
+        if (hClean.contains("*") && !mClean.contains("*")) {
+            val pattern = Regex("^" + hClean.replace(Regex("\\*+"), ".*") + "$")
+            if (pattern.matches(mDigits)) return true
+        }
+        if (mClean.contains("*") && !hClean.contains("*")) {
+            val pattern = Regex("^" + mClean.replace(Regex("\\*+"), ".*") + "$")
+            if (pattern.matches(hDigits)) return true
+        }
+        val hPrefix = hClean.substringBefore("*")
+        val hSuffix = hClean.substringAfterLast("*")
+        return hPrefix.length >= 3 && hSuffix.length >= 2 &&
+            mDigits.startsWith(hPrefix) && mDigits.endsWith(hSuffix)
+    }
+
+    fun findMatchingHolding(
+        accountId: String,
+        tickerOrName: String,
+        holdings: List<PortfolioHolding>,
+        overrideTicker: String? = null
+    ): PortfolioHolding? {
+        if (accountId.isBlank()) return null
+        val accHoldings = holdings.filter { it.accountId == accountId }
+        if (accHoldings.isEmpty()) return null
+
+        val rawCandidates = buildList {
+            overrideTicker?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            val trimmed = tickerOrName.trim()
+            if (trimmed.isNotEmpty()) {
+                add(trimmed)
+                Regex("\\(([A-Z]{1,6}(?:\\.[A-Z]{1,2})?|[0-9][0-9A-Z]{5})\\)")
+                    .findAll(trimmed)
+                    .forEach { add(it.groupValues[1]) }
+            }
+        }
+        val normTickers = rawCandidates.map { normalizeTicker(it) }.filter { it.isNotEmpty() }.distinct()
+        val compactKeys = rawCandidates.map {
+            it.lowercase().replace(Regex("\\s+"), "")
+        }.filter { it.length >= 2 }.distinct()
+
+        // 1. Exact ticker match
+        for (cand in normTickers) {
+            accHoldings.firstOrNull { normalizeTicker(it.ticker) == cand }?.let { return it }
+        }
+        // 2. Exact normalized name or alias match
+        for (key in compactKeys) {
+            accHoldings.firstOrNull { h ->
+                val hName = h.name.lowercase().replace(Regex("\\s+"), "")
+                val hAliases = h.aliasList().map { it.lowercase().replace(Regex("\\s+"), "") }
+                hName == key || hAliases.any { it == key }
+            }?.let { return it }
+        }
+        // 3. Substring name / alias match (when not generic fallback)
+        for (key in compactKeys) {
+            if (key == "확인필요종목") continue
+            accHoldings.firstOrNull { h ->
+                val hName = h.name.lowercase().replace(Regex("\\s+"), "")
+                val hAliases = h.aliasList().map { it.lowercase().replace(Regex("\\s+"), "") }
+                (hName.length >= 2 && (hName.contains(key) || key.contains(hName))) ||
+                    hAliases.any { it.length >= 2 && (it.contains(key) || key.contains(it)) }
+            }?.let { return it }
+        }
+        return null
+    }
+
     fun effectiveAccountValue(
         s: SavingsAccount,
         holdings: List<PortfolioHolding>,
