@@ -49,7 +49,6 @@ fun HoldingEditDialog(
     val isEdit = initial != null
     val otherRole = LedgerConstants.otherRole(activeRole)
     val editableAccounts = accounts.filter { it.owner != otherRole && LedgerConstants.isInvestAccount(it.accountType) }
-    var busyIds by remember(items.map { it.id }) { mutableStateOf(setOf<String>()) }
     val accChoices = if (isEdit && accounts.firstOrNull { it.id == initial!!.accountId }?.owner == otherRole) {
         accounts.filter { it.id == initial!!.accountId }
     } else editableAccounts
@@ -467,7 +466,6 @@ fun DividendEditDialog(
 ) {
     val otherRole = LedgerConstants.otherRole(activeRole)
     val editableAccounts = accounts.filter { it.owner != otherRole && LedgerConstants.isInvestAccount(it.accountType) }
-    var busyIds by remember(items.map { it.id }) { mutableStateOf(setOf<String>()) }
     var accountId by remember { mutableStateOf(defaultAccountId.ifBlank { editableAccounts.firstOrNull()?.id.orEmpty() }) }
     val accHoldings = holdings.filter { it.accountId == accountId }
     var holdingId by remember { mutableStateOf("") }
