@@ -264,6 +264,7 @@ private fun CoupleLedgerRoot(
         }
     }
 
+    var deepLinkTriedId by remember { mutableStateOf("") }
     LaunchedEffect(deepLinkTxId, dash?.monthTx?.size) {
         if (deepLinkTxId.isBlank() || session == null) return@LaunchedEffect
         val cur = dash
@@ -271,9 +272,15 @@ private fun CoupleLedgerRoot(
             ?: cur?.monthTx?.firstOrNull { it.id == deepLinkTxId }
         if (found != null) {
             editingTx = found
+            deepLinkTriedId = ""
             onConsumeDeepLink()
-        } else if (!refreshing) {
+        } else if (deepLinkTriedId != deepLinkTxId && !refreshing) {
+            deepLinkTriedId = deepLinkTxId
             refreshData(selectedMonth)
+        } else if (deepLinkTriedId == deepLinkTxId && !refreshing) {
+            toast("해당 거래를 찾을 수 없습니다")
+            deepLinkTriedId = ""
+            onConsumeDeepLink()
         }
     }
 
@@ -291,10 +298,9 @@ private fun CoupleLedgerRoot(
                         val s = client.signInWithToken(token)
                         val curYm = YearMonth.now(kstZone).toString()
                         val cached = cache.loadDashboard(s.role, curYm)
-                        session = s
                         selectedMonth = curYm
                         dash = cached
-                        refreshData(curYm)
+                        session = s
                     } catch (e: Exception) {
                         toast(e.message ?: "로그인 실패")
                     }
@@ -459,8 +465,8 @@ private fun CoupleLedgerRoot(
                 val paidIds = curDash?.fixedLogs?.map { it.fixedId }?.toSet() ?: emptySet()
                 val linkedIds = curDash?.monthTx?.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() }?.map { it.linkedFixedId }?.toSet() ?: emptySet()
                 val unpaidCount = curDash?.fixedExpenses?.count {
-                    !Regex("^\\[(수입|이체)\\]").containsMatchIn(it.name) &&
-                        it.owner == role &&
+                    !Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(it.name) &&
+                        (it.owner == role || it.budgetType == "공동") &&
                         !paidIds.contains(it.id) &&
                         !linkedIds.contains(it.id)
                 } ?: 0

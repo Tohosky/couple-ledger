@@ -24,8 +24,8 @@ android {
         applicationId = "com.coupleledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "3.7.8"
+        versionCode = 39
+        versionName = "3.7.9"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://fjuwzceabljxpchbftdu.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AAu_2ZQwICzP1LWqn_ivag_2KxQAISD\"")
@@ -33,7 +33,7 @@ android {
         buildConfigField(
             "String",
             "RELEASE_NOTES",
-            "\"• [자유잔액 완료 고정지출만 반영] 홈 자유잔액·막대그래프에서 예정 미납 고정지출을 제외하고 실제 출금/완료분만 차감(미납 예정액 별도 안내)\\n• [연도 전환·데이터 보존] 웹 2027년 연금/IRP 수정 시 2026 납입액 덮어쓰기 방지, NULL 납입연도 오판 수정, 5,000건 페이지네이션\\n• [중복·오탐 방지] 투자 알림 더블탭 방지 및 매도 미선택·이종통화 보완, 페이결제 가맹점(현대/롯데/하나/삼성/우리) 오차단 수정, 원화 달러ETF 통화 오판 및 취소수수료 오판 수정\\n• [정합성·안정성 강화] 삭제 고정지출 거래 증발 방지, 연결 고정지출 체크 해제 안내, 용돈카드 수동완료 반영, 환불 막대 클램프, MoM 날짜·음수 비율 수정, 반복후보 1일 간격 제외, NaN/Infinity 방어, refreshData 레이스 및 업데이터 검증 강화\""
+            "\"• [오프라인 캐시 완전화] LocalCache에 스냅샷·배당·배당일정·투자알림·원본로그 5개 필드 저장 추가\\n• [알림·중복매칭 정밀화] InboxStyle(EXTRA_TEXT_LINES) 지원, 부부이름 정규식 이스케이프·소문자화, 짧은 키워드 반복후보 오탐 제거, Tier 2 별칭 규칙 이후 카테고리 규칙 계속 적용, AppUpdater 동시 다운로드 차단\\n• [UI·모달 안정성] 딥링크 미발견 시 해제+안내, 로그인 중복조회 제거, 고정지출 배지 공동항목 포함, 달력 환불 부호·색상 수정, 예산창 배경갱신 시 입력값 보존, 정기연결됨 버튼 비활성화, 보유종목 시장 전환 시 이전 가격 초기화\\n• [웹 추가 보완] refreshAll 응답 역전 방지, 타 월 거래 입력 시 고정지출 로그 재조회, 배우자 고정지출 필터·소유자 표기, 재연결 시 기존 고정로그 정리, 시세 갱신 개별 오류 격리, SW clients.claim 추가\""
         )
     }
 

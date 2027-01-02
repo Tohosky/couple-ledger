@@ -536,7 +536,7 @@ object NotificationParser {
         if (full.contains("→")) {
             val left = full.substringBefore("→").lowercase().replace(Regex("\\s+"), "")
             val right = full.substringAfter("→").lowercase().replace(Regex("\\s+"), "")
-            val leftIsCouple = COUPLE_NAMES.any { left.contains(it) }
+            val leftIsCouple = COUPLE_NAMES.any { left.contains(it.lowercase()) }
             val rightIsSelf = right.contains("입출금통장") || right.contains("내") || SELF_ACCOUNT_WORDS.any { right.contains(it) }
             val leftIsOwnAcc = left.contains("입출금통장") || SELF_ACCOUNT_WORDS.any { left.contains(it) }
             val rightIsWallet = Regex("(카카오페이|토스페이|네이버페이|페이코)").containsMatchIn(right)
@@ -548,7 +548,7 @@ object NotificationParser {
         if (Regex("(입출금알림|\\[입금\\]|\\[출금\\]|전자금융입금|타행입금|오픈뱅킹입금)").containsMatchIn(compact) ||
             (Regex("(입금|출금)").containsMatchIn(compact) && !Regex("(급여|월급|상여|보너스|배당|환급)").containsMatchIn(compact))
         ) {
-            if (COUPLE_NAMES.any { name -> Regex("(?:^|\\[입금\\]|\\[출금\\]|\\s|원)$name(?!\\s*님)(?:\\s|\\d|\\(|계좌|$)").containsMatchIn(full) }) {
+            if (COUPLE_NAMES.any { name -> Regex("(?:^|\\[입금\\]|\\[출금\\]|\\s|원)${Regex.escape(name)}(?!\\s*님)(?:\\s|\\d|\\(|계좌|$)").containsMatchIn(full) }) {
                 return true
             }
         }

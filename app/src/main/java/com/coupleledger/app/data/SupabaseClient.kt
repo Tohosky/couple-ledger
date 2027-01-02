@@ -654,7 +654,7 @@ class SupabaseClient(private val cache: LocalCache) {
             val mKey = NotificationParser.normalizeMerchantKey(t.merchant)
             if (mKey.length < 2 || mKey in listOf("미확인가맹점", "수기입력", "미분류")) continue
             if (ignoredKeys.contains(mKey)) continue
-            if (fixedKeys.any { fk -> fk.contains(mKey) || mKey.contains(fk) }) continue
+            if (fixedKeys.any { fk -> fk == mKey || (fk.length >= 3 && mKey.length >= 3 && (fk.contains(mKey) || mKey.contains(fk))) }) continue
 
             val gKey = "${t.txType}|$mKey"
             val acc = groups.getOrPut(gKey) {
@@ -2567,7 +2567,7 @@ class SupabaseClient(private val cache: LocalCache) {
                     }
                     if (rBud.isNotEmpty() && rBud != LedgerConstants.otherAllowance(validSession.role)) finalBudget = rBud
                 }
-                break
+                if (matchedFixedId.isNotEmpty() || rCat.isNotEmpty() || rTx.isNotEmpty()) break
             }
         }
 

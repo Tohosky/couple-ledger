@@ -1217,7 +1217,10 @@ fun CalendarTab(
             TossCard(contentPadding = PaddingValues(14.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
                     Text("수입 +${Fmt.short(sumInc)}", style = tnumStyle(TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Green)))
-                    Text("지출 -${Fmt.short(sumExp)}", style = tnumStyle(TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Red)))
+                    Text(
+                        if (sumExp < 0L) "지출환불 +${Fmt.short(-sumExp)}" else "지출 -${Fmt.short(sumExp)}",
+                        style = tnumStyle(TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (sumExp < 0L) AppColors.Blue else AppColors.Red))
+                    )
                     Text("저축 ${Fmt.short(sumSave)}", style = tnumStyle(TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Blue)))
                 }
                 HorizontalDivider(color = Color(0xFFF2F4F6), modifier = Modifier.padding(vertical = 10.dp))
@@ -1261,7 +1264,12 @@ fun CalendarTab(
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text("$dayNum", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (isSel) AppColors.Blue else AppColors.Text)
                                         if (inc > 0L) Text("+${Fmt.compact(inc)}", fontSize = 9.sp, color = AppColors.Green, fontWeight = FontWeight.Medium, maxLines = 1)
-                                        if (exp != 0L) Text("-${Fmt.compact(abs(exp))}", fontSize = 9.sp, color = AppColors.Red, fontWeight = FontWeight.Medium, maxLines = 1)
+                                        if (exp != 0L) Text(
+                                            if (exp < 0L) "+${Fmt.compact(abs(exp))}" else "-${Fmt.compact(abs(exp))}",
+                                            fontSize = 9.sp,
+                                            color = if (exp < 0L) AppColors.Blue else AppColors.Red,
+                                            fontWeight = FontWeight.Medium, maxLines = 1
+                                        )
                                         if (sav > 0L) Text(Fmt.compact(sav), fontSize = 8.5.sp, color = AppColors.Blue, fontWeight = FontWeight.Medium, maxLines = 1)
                                     }
                                 }

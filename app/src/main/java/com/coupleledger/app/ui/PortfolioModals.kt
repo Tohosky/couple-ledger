@@ -65,23 +65,23 @@ fun HoldingEditDialog(
 
     val scope = rememberCoroutineScope()
     val initAccountId = initial?.accountId ?: defaultAccountId.ifBlank { accChoices.firstOrNull()?.id.orEmpty() }
-    var accountId by remember { mutableStateOf(initAccountId) }
-    var market by remember { mutableStateOf(initial?.market ?: inferDefaultMarket(initAccountId)) }
-    var cryptoCurrency by remember { mutableStateOf(initial?.currency ?: "KRW") }
-    var searchQuery by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    var searchHits by remember { mutableStateOf<List<TickerSearchHit>>(emptyList()) }
-    var ticker by remember { mutableStateOf(initial?.ticker ?: "") }
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var qtyStr by remember { mutableStateOf(if (isEdit) stripTrailingZeros(initial!!.quantity) else "") }
-    var avgStr by remember { mutableStateOf(if (isEdit) stripTrailingZeros(initial!!.avgPrice) else "") }
-    var targetWeightStr by remember { mutableStateOf(if (isEdit && initial!!.targetWeight > 0.0) stripTrailingZeros(initial!!.targetWeight) else "") }
-    var aliases by remember { mutableStateOf(initial?.aliases ?: "") }
-    var lastPrice by remember { mutableDoubleStateOf(initial?.lastPrice ?: 0.0) }
-    var prevClose by remember { mutableDoubleStateOf(initial?.prevClose ?: 0.0) }
-    var lookingUp by remember { mutableStateOf(false) }
-    var lookupMsg by remember { mutableStateOf("") }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var accountId by remember(initial?.id) { mutableStateOf(initAccountId) }
+    var market by remember(initial?.id) { mutableStateOf(initial?.market ?: inferDefaultMarket(initAccountId)) }
+    var cryptoCurrency by remember(initial?.id) { mutableStateOf(initial?.currency ?: "KRW") }
+    var searchQuery by remember(initial?.id) { mutableStateOf("") }
+    var searching by remember(initial?.id) { mutableStateOf(false) }
+    var searchHits by remember(initial?.id) { mutableStateOf<List<TickerSearchHit>>(emptyList()) }
+    var ticker by remember(initial?.id) { mutableStateOf(initial?.ticker ?: "") }
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var qtyStr by remember(initial?.id) { mutableStateOf(if (isEdit) stripTrailingZeros(initial!!.quantity) else "") }
+    var avgStr by remember(initial?.id) { mutableStateOf(if (isEdit) stripTrailingZeros(initial!!.avgPrice) else "") }
+    var targetWeightStr by remember(initial?.id) { mutableStateOf(if (isEdit && initial!!.targetWeight > 0.0) stripTrailingZeros(initial!!.targetWeight) else "") }
+    var aliases by remember(initial?.id) { mutableStateOf(initial?.aliases ?: "") }
+    var lastPrice by remember(initial?.id) { mutableDoubleStateOf(initial?.lastPrice ?: 0.0) }
+    var prevClose by remember(initial?.id) { mutableDoubleStateOf(initial?.prevClose ?: 0.0) }
+    var lookingUp by remember(initial?.id) { mutableStateOf(false) }
+    var lookupMsg by remember(initial?.id) { mutableStateOf("") }
+    var showDeleteConfirm by remember(initial?.id) { mutableStateOf(false) }
 
     val accLabels = accChoices.map { "${it.name} (${LedgerConstants.displayOwner(it.owner)})" }
     val curAccLabel = accChoices.firstOrNull { it.id == accountId }?.let { "${it.name} (${LedgerConstants.displayOwner(it.owner)})" } ?: accLabels.firstOrNull().orEmpty()
@@ -215,7 +215,14 @@ fun HoldingEditDialog(
                         Surface(
                             color = if (sel) (if (mk == "CRYPTO") Color(0xFFF3E8FF) else AppColors.BlueSoft) else AppColors.Bg,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(enabled = !locked) { market = mk }
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(enabled = !locked) {
+                                if (market != mk) {
+                                    market = mk
+                                    lastPrice = 0.0
+                                    prevClose = 0.0
+                                    lookupMsg = ""
+                                }
+                            }
                         ) {
                             Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                                 Text(lbl, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (sel) (if (mk == "CRYPTO") Color(0xFF7C3AED) else AppColors.Blue) else AppColors.Sub)

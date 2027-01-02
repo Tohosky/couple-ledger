@@ -162,82 +162,91 @@ object AppUpdater {
         }
     }
 
+    private val isDownloading = java.util.concurrent.atomic.AtomicBoolean(false)
+
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
         expectedSha256: String = "",
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): File = withContext(Dispatchers.IO) {
-        if (!apkUrl.startsWith(ALLOWED_APK_PREFIX)) {
-            throw IllegalStateException("허용되지 않은 업데이트 출처입니다.")
+        if (!isDownloading.compareAndSet(false, true)) {
+            throw IllegalStateException("이미 업데이트 파일을 다운로드 중입니다.")
         }
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // Clean previous APKs
-        dir.listFiles()?.forEach { runCatching { it.delete() } }
-        val outFile = File(dir, "couple-ledger-update.apk")
-
-        val req = Request.Builder()
-            .url(apkUrl)
-            .addHeader("User-Agent", "CoupleLedger-Android")
-            .get()
-            .build()
-
-        var expectedTotal = -1L
         try {
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("다운로드 실패 (HTTP ${resp.code})")
-                }
-                val body = resp.body ?: throw IllegalStateException("빈 응답입니다.")
-                val total = body.contentLength()
-                expectedTotal = total
-                var downloaded = 0L
-                body.byteStream().use { input ->
-                    FileOutputStream(outFile).use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        var lastEmit = 0L
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read == -1) break
-                            output.write(buf, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastEmit >= 120L || (total > 0 && downloaded == total)) {
-                                lastEmit = now
-                                withContext(Dispatchers.Main) { onProgress(downloaded, total) }
+            if (!apkUrl.startsWith(ALLOWED_APK_PREFIX)) {
+                throw IllegalStateException("허용되지 않은 업데이트 출처입니다.")
+            }
+            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+            // Clean previous APKs
+            dir.listFiles()?.forEach { runCatching { it.delete() } }
+            val outFile = File(dir, "couple-ledger-update.apk")
+
+            val req = Request.Builder()
+                .url(apkUrl)
+                .addHeader("User-Agent", "CoupleLedger-Android")
+                .get()
+                .build()
+
+            var expectedTotal = -1L
+            try {
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("다운로드 실패 (HTTP ${resp.code})")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("빈 응답입니다.")
+                    val total = body.contentLength()
+                    expectedTotal = total
+                    var downloaded = 0L
+                    body.byteStream().use { input ->
+                        FileOutputStream(outFile).use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            var lastEmit = 0L
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                output.write(buf, 0, read)
+                                downloaded += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmit >= 120L || (total > 0 && downloaded == total)) {
+                                    lastEmit = now
+                                    withContext(Dispatchers.Main) { onProgress(downloaded, total) }
+                                }
                             }
+                            output.flush()
                         }
-                        output.flush()
                     }
                 }
-            }
 
-            if (expectedTotal > 0L && outFile.length() != expectedTotal) {
-                throw IllegalStateException("APK 다운로드가 불완전합니다 (${outFile.length()} / $expectedTotal bytes).")
-            }
-            // Basic APK sanity check: must be > 1MB and start with ZIP/PK magic bytes
-            if (outFile.length() < 1_000_000L) {
-                throw IllegalStateException("다운로드된 APK 파일이 올바르지 않습니다 (${outFile.length()} bytes).")
-            }
-            val magic = ByteArray(2)
-            outFile.inputStream().use { it.read(magic) }
-            if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) {
-                throw IllegalStateException("APK 파일 형식이 올바르지 않습니다.")
-            }
-            val cleanExpected = expectedSha256.trim().lowercase()
-            if (cleanExpected.isNotEmpty()) {
-                if (cleanExpected.length != 64 || !cleanExpected.all { it in '0'..'9' || it in 'a'..'f' }) {
-                    throw IllegalStateException("APK 무결성(SHA-256) 정보 형식이 올바르지 않습니다.")
+                if (expectedTotal > 0L && outFile.length() != expectedTotal) {
+                    throw IllegalStateException("APK 다운로드가 불완전합니다 (${outFile.length()} / $expectedTotal bytes).")
                 }
-                val actual = sha256Of(outFile)
-                if (actual != cleanExpected) {
-                    throw IllegalStateException("APK 무결성(SHA-256) 검증에 실패했습니다.")
+                // Basic APK sanity check: must be > 1MB and start with ZIP/PK magic bytes
+                if (outFile.length() < 1_000_000L) {
+                    throw IllegalStateException("다운로드된 APK 파일이 올바르지 않습니다 (${outFile.length()} bytes).")
                 }
+                val magic = ByteArray(2)
+                outFile.inputStream().use { it.read(magic) }
+                if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) {
+                    throw IllegalStateException("APK 파일 형식이 올바르지 않습니다.")
+                }
+                val cleanExpected = expectedSha256.trim().lowercase()
+                if (cleanExpected.isNotEmpty()) {
+                    if (cleanExpected.length != 64 || !cleanExpected.all { it in '0'..'9' || it in 'a'..'f' }) {
+                        throw IllegalStateException("APK 무결성(SHA-256) 정보 형식이 올바르지 않습니다.")
+                    }
+                    val actual = sha256Of(outFile)
+                    if (actual != cleanExpected) {
+                        throw IllegalStateException("APK 무결성(SHA-256) 검증에 실패했습니다.")
+                    }
+                }
+                outFile
+            } catch (t: Throwable) {
+                runCatching { outFile.delete() }
+                throw t
             }
-            outFile
-        } catch (t: Throwable) {
-            runCatching { outFile.delete() }
-            throw t
+        } finally {
+            isDownloading.set(false)
         }
     }
 

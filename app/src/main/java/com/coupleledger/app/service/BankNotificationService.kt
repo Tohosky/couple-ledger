@@ -43,7 +43,11 @@ class BankNotificationService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-        val msg = bigText.ifEmpty { text }
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?.joinToString("\n")
+            .orEmpty()
+        val msg = bigText.ifEmpty { text }.ifEmpty { textLines }
 
         if (!NotificationParser.shouldProcessNotification(pkg, title, msg)) {
             return

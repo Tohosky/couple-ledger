@@ -272,6 +272,7 @@
 
     async function refreshAll() {
       if (!state.session) return;
+      const mySeq = (window._refreshSeq = (window._refreshSeq || 0) + 1);
       state.loading = true;
       render();
       try {
@@ -307,6 +308,7 @@
           rest(`investment_notifications?select=*&member_role=eq.${encodeURIComponent(state.session.role)}&status=eq.${encodeURIComponent("대기")}&order=received_at.desc&limit=50`).catch(() => []),
           rest("fx_rates?select=*&pair=eq.USDKRW&limit=1").catch(() => [])
         ]);
+        if (mySeq !== window._refreshSeq || !state.session) return;
         const fixedLogs = (allFixedLogs || []).filter(l => l.month === state.month);
         const prevFixedLogs = (allFixedLogs || []).filter(l => l.month === prevYm);
         const fxRate = fxRows?.[0]?.rate ? Number(fxRows[0].rate) : 1400;
@@ -317,10 +319,13 @@
           refreshQuotes(true);
         }
       } catch (e) {
+        if (mySeq !== window._refreshSeq) return;
         if (e.message !== "UNAUTHORIZED") toast(e.message, true);
       } finally {
-        state.loading = false;
-        render();
+        if (mySeq === window._refreshSeq) {
+          state.loading = false;
+          render();
+        }
       }
     }
 
@@ -1669,7 +1674,7 @@
             <label class="text-[12px] font-semibold text-[#6B7684]">고정지출 연결 (중복 차감 방지)</label>
             <select id="txFixed" class="inp mt-1" ${locked ? "disabled" : ""}>
               <option value="">연결 안 함</option>
-              ${state.data.fixed.filter(f => !/^\[(수입|이체)\]/.test(f.name)).map(f => `<option value="${esc(f.id)}" ${t?.linked_fixed_id===f.id?'selected':''}>${esc(f.name)} (${shortWon(f.amount)})</option>`).join("")}
+              ${state.data.fixed.filter(f => !/^\[(수입|이체|저축)\]/.test(f.name) && f.budget_type !== otherAllow(state.session.role)).map(f => `<option value="${esc(f.id)}" ${t?.linked_fixed_id===f.id?'selected':''}>${esc(f.name)} (${shortWon(f.amount)} · ${esc(dRole(f.owner || "남편"))})</option>`).join("")}
             </select>
           </div>
           <div id="txSavWrap">
@@ -1684,7 +1689,7 @@
           ${locked ? `<div class="flex justify-end"><button type="button" onclick="closeModal()" class="btn btn-gray">닫기</button></div>` : `
             <div class="flex flex-wrap justify-between items-center gap-2 pt-2">
               <div>
-                ${t && curType === "지출" ? `<button type="button" data-id="${esc(t.id)}" onclick="registerRecurringFromTx(this.dataset.id)" class="btn btn-soft text-[12.5px]">${t.linked_fixed_id ? "✅ 정기 연결됨" : "🔄 정기 거래 등록"}</button>` : ""}
+                ${t && curType === "지출" ? `<button type="button" data-id="${esc(t.id)}" onclick="registerRecurringFromTx(this.dataset.id)" ${t.linked_fixed_id ? "disabled" : ""} class="btn btn-soft text-[12.5px] ${t.linked_fixed_id ? "opacity-60 cursor-not-allowed" : ""}">${t.linked_fixed_id ? "✅ 정기 연결됨" : "🔄 정기 거래 등록"}</button>` : ""}
               </div>
               <div class="flex gap-2">
                 <button type="button" onclick="closeModal()" class="btn btn-gray">취소</button>
@@ -1778,6 +1783,9 @@
           });
         } else if (!(matched.match_keywords || "").trim() && resolvedKw) {
           await rest(`fixed_expenses?id=eq.${encodeURIComponent(fixedId)}`, "PATCH", { match_keywords: resolvedKw }).catch(() => {});
+        }
+        if (oldTx.linked_fixed_id && (oldTx.linked_fixed_id !== fixedId || oldTx.month !== month)) {
+          await rest(`fixed_expense_logs?tx_id=eq.${encodeURIComponent(txId)}`, "DELETE").catch(() => {});
         }
         await rest(`transactions?id=eq.${encodeURIComponent(txId)}`, "PATCH", {
           occurred_at: occurredAt, month, budget_type: budgetType, tx_type: "지출",
@@ -1875,7 +1883,12 @@
       let linkedFixed = txType === "지출" ? (document.getElementById("txFixed").value || null) : null;
       const linkedSav = txType === "저축" ? (document.getElementById("txSav").value || null) : null;
       if (!id && txType === "지출" && !linkedFixed && amt > 0) {
-        const doneIds = new Set(state.data.fixedLogs.filter(l => l.month === month).map(l => l.fixed_id));
+        let monthLogs = state.data.fixedLogs;
+        if (month !== state.month) {
+          if (month === shiftYm(state.month, -1)) monthLogs = state.data.prevFixedLogs || [];
+          else monthLogs = await rest(`fixed_expense_logs?select=fixed_id,month&month=eq.${encodeURIComponent(month)}`).catch(() => []);
+        }
+        const doneIds = new Set((monthLogs || []).filter(l => l.month === month).map(l => l.fixed_id));
         const autoFid = findMatchingFixedIdWeb(`${merch} ${memo} ${method}`, Math.abs(amt), doneIds, state.session.role, method);
         if (autoFid) linkedFixed = autoFid;
       }
@@ -2344,13 +2357,17 @@
               effPx = effPx * factor;
               effPrev = effPrev * factor;
             }
-            await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", {
-              last_price: effPx, prev_close: effPrev, currency: baseCur, price_updated_at: nowIso, updated_at: nowIso
-            });
-            h.last_price = effPx;
-            h.prev_close = effPrev;
-            h.currency = baseCur;
-            cnt++;
+            try {
+              await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", {
+                last_price: effPx, prev_close: effPrev, currency: baseCur, price_updated_at: nowIso, updated_at: nowIso
+              });
+              h.last_price = effPx;
+              h.prev_close = effPrev;
+              h.currency = baseCur;
+              cnt++;
+            } catch (patchErr) {
+              console.warn("holding patch failed:", h.ticker, patchErr);
+            }
           }
         }
         // Snapshot current month for owned/shared accounts

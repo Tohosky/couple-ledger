@@ -366,6 +366,57 @@ class LocalCache(context: Context) {
         })
         root.put("usdKrwRate", d.usdKrwRate)
         root.put("usdKrwUpdatedAt", d.usdKrwUpdatedAt)
+        root.put("snapshots", JSONArray().apply {
+            d.snapshots.forEach { s ->
+                put(JSONObject().apply {
+                    put("m", s.month); put("aid", s.accountId); put("ip", s.investedPrincipal)
+                    put("ev", s.evalValue); put("up", s.unrealizedPl); put("ds", s.dividendSum); put("fx", s.fxRate)
+                })
+            }
+        })
+        root.put("dividends", JSONArray().apply {
+            d.dividends.forEach { dv ->
+                put(JSONObject().apply {
+                    put("id", dv.id); put("aid", dv.accountId); put("hid", dv.holdingId)
+                    put("pd", dv.paidDate); put("m", dv.month); put("tk", dv.ticker)
+                    put("n", dv.name); put("cur", dv.currency); put("an", dv.amountNative)
+                    put("ak", dv.amountKrw); put("fx", dv.fxRate); put("memo", dv.memo); put("src", dv.source)
+                })
+            }
+        })
+        root.put("divSchedules", JSONArray().apply {
+            d.divSchedules.forEach { ds ->
+                put(JSONObject().apply {
+                    put("sk", ds.symbolKey); put("tk", ds.ticker); put("mk", ds.market); put("cur", ds.currency)
+                    put("cad", ds.cadence); put("aps", ds.annualPerShare); put("la", ds.lastAmount)
+                    put("le", ds.lastExDate)
+                    put("evs", JSONArray().apply {
+                        ds.events.forEach { e ->
+                            put(JSONObject().apply { put("ed", e.exDate); put("m", e.month); put("a", e.amount) })
+                        }
+                    })
+                })
+            }
+        })
+        root.put("pendingInvNotifs", JSONArray().apply {
+            d.pendingInvNotifs.forEach { n ->
+                put(JSONObject().apply {
+                    put("id", n.id); put("ral", n.receivedAtLabel); put("mr", n.memberRole)
+                    put("et", n.eventType); put("brk", n.brokerage); put("ah", n.accountHint)
+                    put("ma", n.matchedAccountId); put("mh", n.matchedHoldingId); put("tk", n.tickerOrName)
+                    put("q", n.quantity); put("up", n.unitPrice); put("cur", n.currency)
+                    put("an", n.amountNative); put("rt", n.rawTitle); put("rb", n.rawBody); put("st", n.status)
+                })
+            }
+        })
+        root.put("rawNotifLogs", JSONArray().apply {
+            d.rawNotifLogs.forEach { rl ->
+                put(JSONObject().apply {
+                    put("id", rl.id); put("ral", rl.receivedAtLabel); put("rl", rl.role)
+                    put("pkg", rl.appPkg); put("tl", rl.title); put("bd", rl.body); put("res", rl.result)
+                })
+            }
+        })
         return root.toString()
     }
 
@@ -518,6 +569,59 @@ class LocalCache(context: Context) {
             }
         } ?: emptyList()
 
+        val snaps = root.optJSONArray("snapshots")?.let { a ->
+            List(a.length()) { i ->
+                val o = a.getJSONObject(i)
+                PortfolioSnapshot(
+                    o.optString("m"), o.optString("aid"), o.optLong("ip", 0L),
+                    o.optLong("ev", 0L), o.optLong("up", 0L), o.optLong("ds", 0L), o.optDouble("fx", 1400.0)
+                )
+            }
+        } ?: emptyList()
+        val divs = root.optJSONArray("dividends")?.let { a ->
+            List(a.length()) { i ->
+                val o = a.getJSONObject(i)
+                DividendLog(
+                    o.optString("id"), o.optString("aid"), o.optString("hid"),
+                    o.optString("pd"), o.optString("m"), o.optString("tk"),
+                    o.optString("n"), o.optString("cur", "KRW"), o.optDouble("an", 0.0),
+                    o.optLong("ak", 0L), o.optDouble("fx", 1.0), o.optString("memo"), o.optString("src")
+                )
+            }
+        } ?: emptyList()
+        val divScheds = root.optJSONArray("divSchedules")?.let { a ->
+            List(a.length()) { i ->
+                val o = a.getJSONObject(i)
+                val evs = o.optJSONArray("evs")?.let { ea ->
+                    List(ea.length()) { j ->
+                        val eo = ea.getJSONObject(j)
+                        DivScheduleEvent(eo.optString("ed"), eo.optString("m"), eo.optDouble("a", 0.0))
+                    }
+                } ?: emptyList()
+                DividendSchedule(
+                    o.optString("sk"), o.optString("tk"), o.optString("mk", "KR"), o.optString("cur", "KRW"),
+                    o.optString("cad", "없음"), o.optDouble("aps", 0.0), o.optDouble("la", 0.0), o.optString("le"), evs
+                )
+            }
+        } ?: emptyList()
+        val invNotifs = root.optJSONArray("pendingInvNotifs")?.let { a ->
+            List(a.length()) { i ->
+                val o = a.getJSONObject(i)
+                InvestmentNotification(
+                    o.optString("id"), o.optString("ral"), o.optString("mr"), o.optString("et"),
+                    o.optString("brk"), o.optString("ah"), o.optString("ma"), o.optString("mh"),
+                    o.optString("tk"), o.optDouble("q", 0.0), o.optDouble("up", 0.0), o.optString("cur", "KRW"),
+                    o.optDouble("an", 0.0), o.optString("rt"), o.optString("rb"), o.optString("st", "대기")
+                )
+            }
+        } ?: emptyList()
+        val rawLogs = root.optJSONArray("rawNotifLogs")?.let { a ->
+            List(a.length()) { i ->
+                val o = a.getJSONObject(i)
+                RawNotifLog(o.optString("id"), o.optString("ral"), o.optString("rl"), o.optString("pkg"), o.optString("tl"), o.optString("bd"), o.optString("res"))
+            }
+        } ?: emptyList()
+
         return DashboardState(
             role = root.getString("role"),
             selectedMonth = root.getString("selectedMonth"),
@@ -536,10 +640,15 @@ class LocalCache(context: Context) {
             prevMonthSpentByCat = prevCat,
             prevMonthTx = prevTx,
             prevFixedLogs = prevFls,
+            rawNotifLogs = rawLogs,
             customCategories = ccs,
             yearlySavedByAccount = ysMap,
             cumulativeSavedByAccount = csMap,
             holdings = holdings,
+            snapshots = snaps,
+            dividends = divs,
+            divSchedules = divScheds,
+            pendingInvNotifs = invNotifs,
             usdKrwRate = root.optDouble("usdKrwRate", 1400.0).takeIf { it > 500.0 } ?: 1400.0,
             usdKrwUpdatedAt = root.optString("usdKrwUpdatedAt", "")
         )

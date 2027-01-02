@@ -920,7 +920,12 @@ fun TxEditDialog(
                             ) { Text("🚫 이 알림 제외", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                             OutlinedButton(
                                 onClick = {
+                                    if (linkedFixedId.isNotBlank()) return@OutlinedButton
                                     val amt = parseWonInput(amountStr) ?: 0L
+                                    if (amt == 0L) {
+                                        errorMsg = "금액을 먼저 입력해 주세요."
+                                        return@OutlinedButton
+                                    }
                                     onRegisterRecurring(
                                         merchant.ifBlank { "정기 거래" },
                                         txType,
@@ -933,6 +938,7 @@ fun TxEditDialog(
                                         initial?.merchant.orEmpty()
                                     )
                                 },
+                                enabled = linkedFixedId.isBlank(),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
@@ -1037,8 +1043,9 @@ fun TxEditDialog(
                             showExcludeDialog = false
                             onExcludeKeyword(initial, kw)
                         }
-                    }
-                ) { Text("등록 후 삭제", color = AppColors.Red, fontWeight = FontWeight.Bold) }
+                    },
+                    enabled = excludeKwInput.trim().isNotEmpty()
+                ) { Text("등록 후 삭제", color = if (excludeKwInput.trim().isNotEmpty()) AppColors.Red else AppColors.Muted, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showExcludeDialog = false }) { Text("취소") }
@@ -1545,7 +1552,7 @@ fun MonthlyBudgetDialog(
         jointCats.map { "공동" to it } +
             listOf("남편용돈" to "남편용돈", "아내용돈" to "아내용돈")
     }
-    val inputs = remember(month, currentBudgets, rows) {
+    val inputs = remember(month) {
         mutableStateMapOf<String, String>().apply {
             rows.forEach { (bt, cat) ->
                 val cur = currentBudgets.firstOrNull { it.budgetType == bt && it.category == cat }?.target ?: 0L
