@@ -2510,6 +2510,7 @@ fun UnconfirmedTriageDialog(
     items: List<TxItem>,
     activeRole: String,
     customCategories: List<CustomCategory> = emptyList(),
+    savingsAccounts: List<SavingsAccount> = emptyList(),
     onDismiss: () -> Unit,
     onPatch: (String, Map<String, Any?>, String) -> Unit,
     onPatchAndLearn: (TxItem, Map<String, Any?>, String, Boolean) -> Unit = { tx, patch, msg, _ -> onPatch(tx.id, patch, msg) },
@@ -2517,8 +2518,10 @@ fun UnconfirmedTriageDialog(
     onEditClick: (TxItem) -> Unit
 ) {
     val myAllow = "${activeRole}용돈"
+    val mySavings = savingsAccounts.filter { it.owner != LedgerConstants.otherRole(activeRole) }
     var autoLearn by remember { mutableStateOf(true) }
     var deletingItem by remember { mutableStateOf<TxItem?>(null) }
+    var pickingSavingsTxId by remember { mutableStateOf("") }
 
     SafeModalDialog(onDismissRequest = onDismiss, maxHeightFraction = 0.84f) {
             Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
@@ -2589,14 +2592,32 @@ fun UnconfirmedTriageDialog(
                                         }
                                         item {
                                             FilterChip(
-                                                selected = t.txType == "저축",
+                                                selected = t.txType == "수입",
                                                 onClick = {
                                                     onPatchAndLearn(
                                                         t,
-                                                        mapOf("tx_type" to "저축", "budget_type" to "공동", "category" to "저축·투자", "confirm_status" to "완료"),
-                                                        "저축으로 정리 완료",
+                                                        mapOf("tx_type" to "수입", "budget_type" to "공동", "category" to "부수입·기타", "confirm_status" to "완료"),
+                                                        "수입으로 정리 완료",
                                                         autoLearn
                                                     )
+                                                },
+                                                label = { Text("💰 수입", fontSize = 12.sp) }
+                                            )
+                                        }
+                                        item {
+                                            FilterChip(
+                                                selected = t.txType == "저축" || pickingSavingsTxId == t.id,
+                                                onClick = {
+                                                    if (mySavings.isNotEmpty()) {
+                                                        pickingSavingsTxId = if (pickingSavingsTxId == t.id) "" else t.id
+                                                    } else {
+                                                        onPatchAndLearn(
+                                                            t,
+                                                            mapOf("tx_type" to "저축", "budget_type" to "공동", "category" to "저축·투자", "confirm_status" to "완료"),
+                                                            "저축으로 정리 완료",
+                                                            autoLearn
+                                                        )
+                                                    }
                                                 },
                                                 label = { Text("💎 저축", fontSize = 12.sp) }
                                             )
@@ -2628,6 +2649,45 @@ fun UnconfirmedTriageDialog(
                                                 },
                                                 label = { Text("${LedgerConstants.categoryIcon(cat, customCategories)} ${cat.substringBefore("·")}", fontSize = 12.sp) }
                                             )
+                                        }
+                                    }
+                                    if (pickingSavingsTxId == t.id && mySavings.isNotEmpty()) {
+                                        Surface(color = AppColors.BlueSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("연결할 저축·투자 계좌 선택", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Blue)
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    item {
+                                                        FilterChip(
+                                                            selected = false,
+                                                            onClick = {
+                                                                pickingSavingsTxId = ""
+                                                                onPatchAndLearn(
+                                                                    t,
+                                                                    mapOf("tx_type" to "저축", "budget_type" to "공동", "category" to "저축·투자", "confirm_status" to "완료"),
+                                                                    "저축으로 정리 완료",
+                                                                    autoLearn
+                                                                )
+                                                            },
+                                                            label = { Text("계좌 미연결", fontSize = 11.5.sp) }
+                                                        )
+                                                    }
+                                                    items(mySavings) { acc ->
+                                                        FilterChip(
+                                                            selected = t.linkedSavingsId == acc.id,
+                                                            onClick = {
+                                                                pickingSavingsTxId = ""
+                                                                onPatchAndLearn(
+                                                                    t,
+                                                                    mapOf("tx_type" to "저축", "budget_type" to "공동", "category" to "저축·투자", "linked_savings_id" to acc.id, "confirm_status" to "완료"),
+                                                                    "'${acc.name}' 저축 반영 완료",
+                                                                    autoLearn
+                                                                )
+                                                            },
+                                                            label = { Text(acc.name, fontSize = 11.5.sp) }
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     Row(

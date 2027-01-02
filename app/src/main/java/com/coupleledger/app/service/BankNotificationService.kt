@@ -54,8 +54,9 @@ class BankNotificationService : NotificationListenerService() {
         }
 
         scope.launch {
+            val isBrokerage = NotificationParser.isBrokerageNotification(pkg, title, msg)
             try {
-                if (NotificationParser.isBrokerageNotification(pkg, title, msg)) {
+                if (isBrokerage) {
                     client.ingestBrokerageNotification(pkg, title, msg)
                 } else {
                     val res = client.ingestPushNotification(pkg, title, msg)
@@ -69,7 +70,12 @@ class BankNotificationService : NotificationListenerService() {
                         }
                     }
                 }
-            } catch (_: Exception) {
+                // Opportunistically drain any offline-queued notifications once network is healthy
+                runCatching { client.flushPendingNotifQueue() }
+            } catch (e: Exception) {
+                if (e.message?.contains("UNAUTHORIZED") != true) {
+                    LocalCache(applicationContext).enqueuePendingNotif(pkg, title, msg, isBrokerage)
+                }
             }
         }
     }

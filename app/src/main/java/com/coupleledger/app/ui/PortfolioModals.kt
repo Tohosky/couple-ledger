@@ -552,12 +552,18 @@ fun InvNotifReviewDialog(
     activeRole: String,
     usdKrwRate: Double,
     onDismiss: () -> Unit,
-    onApply: (InvestmentNotification, String, String?, Double, Double, Double, String?) -> Unit,
+    onApply: (InvestmentNotification, String, String?, Double, Double, Double, String?, Boolean) -> Unit,
     onIgnore: (String) -> Unit
 ) {
     val otherRole = LedgerConstants.otherRole(activeRole)
     val editableAccounts = accounts.filter { it.owner != otherRole && LedgerConstants.isInvestAccount(it.accountType) }
     var busyIds by remember(items.map { it.id }) { mutableStateOf(setOf<String>()) }
+    androidx.compose.runtime.LaunchedEffect(busyIds) {
+        if (busyIds.isNotEmpty()) {
+            kotlinx.coroutines.delay(4500L)
+            busyIds = emptySet()
+        }
+    }
     SafeModalDialog(onDismissRequest = onDismiss, horizontalPadding = 14.dp, verticalPadding = 14.dp, maxHeightDp = 640.dp) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -580,6 +586,7 @@ fun InvNotifReviewDialog(
                             var qtyStr by remember(n.id) { mutableStateOf(stripTrailingZeros(n.quantity)) }
                             var priceStr by remember(n.id) { mutableStateOf(stripTrailingZeros(n.unitPrice)) }
                             var amtStr by remember(n.id) { mutableStateOf(stripTrailingZeros(n.amountNative)) }
+                            var syncCash by remember(n.id) { mutableStateOf(true) }
                             val needsNewKrTicker = n.eventType == "매수" && holdId.isBlank() && n.currency != "USD"
                             val normCustomTk = LedgerConstants.normalizeTicker(customTicker)
                             val newKrTickerInvalid = needsNewKrTicker && !LedgerConstants.isValidKrTicker(normCustomTk)
@@ -639,6 +646,13 @@ fun InvNotifReviewDialog(
                                             OutlinedTextField(value = priceStr, onValueChange = { priceStr = it }, label = { Text("단가 (${n.currency})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                                         }
                                     }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().clickable { syncCash = !syncCash }
+                                    ) {
+                                        Checkbox(checked = syncCash, onCheckedChange = { syncCash = it }, modifier = Modifier.size(32.dp))
+                                        Text("계좌 예수금 자동 반영 (${n.currency})", fontSize = 12.sp, color = AppColors.Sub)
+                                    }
                                     val isBusy = busyIds.contains(n.id)
                                     val parsedQty = qtyStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
                                     val parsedPrice = priceStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
@@ -665,7 +679,8 @@ fun InvNotifReviewDialog(
                                                     parsedQty ?: n.quantity,
                                                     parsedPrice ?: n.unitPrice,
                                                     parsedAmt ?: n.amountNative,
-                                                    if (n.eventType == "매수" && holdId.isBlank()) normCustomTk else null
+                                                    if (n.eventType == "매수" && holdId.isBlank()) normCustomTk else null,
+                                                    syncCash
                                                 )
                                             },
                                             enabled = !isBusy && accId.isNotBlank() && !newKrTickerInvalid && inputValid, shape = RoundedCornerShape(10.dp),

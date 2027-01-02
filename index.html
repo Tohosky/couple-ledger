@@ -850,11 +850,17 @@
 
     function renderTxTab(cf) {
       const kw = state.txSearch.trim().toLowerCase();
+      const fixedById = Object.fromEntries(state.data.fixed.map(f => [f.id, f]));
       const filtered = cf.mTx.filter(t => {
         if (state.hideTransfers && t.tx_type === "이체" && state.txFilterType !== "이체") return false;
         if (state.txFilterBudget !== "전체" && t.budget_type !== state.txFilterBudget) return false;
         if (state.txFilterType !== "전체" && t.tx_type !== state.txFilterType) return false;
-        if (kw && !`${t.merchant} ${t.category} ${t.payment_method} ${t.memo}`.toLowerCase().includes(kw)) return false;
+        if (kw) {
+          const resolvedCat = (t.category === "고정지출" && t.linked_fixed_id && fixedById[t.linked_fixed_id])
+            ? inferFixedCat(fixedById[t.linked_fixed_id].name, fixedById[t.linked_fixed_id].match_keywords)
+            : "";
+          if (!`${t.merchant} ${t.category} ${resolvedCat} ${t.payment_method} ${t.memo}`.toLowerCase().includes(kw)) return false;
+        }
         return true;
       });
       const sumInc = filtered.filter(t => t.tx_type === "수입").reduce((s, t) => s + Number(t.amount), 0);
@@ -1254,7 +1260,7 @@
               const locked = s.owner === otherRole(state.session.role);
               const inv = isInvestType(s.account_type);
               const tax = TAX_ADV_TYPES.includes(s.account_type);
-              const accH = state.data.holdings.filter(h => h.account_id === s.id);
+              const accH = state.data.holdings.filter(h => h.account_id === s.id && Number(h.quantity || 0) > 1e-8);
               const accHoldEval = accH.reduce((a, h) => a + holdEvalKrw(h), 0);
               const accHoldInv = accH.reduce((a, h) => a + holdInvKrw(h), 0);
               const accPl = accHoldEval - accHoldInv;
@@ -1932,24 +1938,17 @@
               fixed_id: linkedFixed, month, tx_id: id, source: "수동연결", paid_at: new Date().toISOString()
             }, "resolution=merge-duplicates,return=minimal").catch(() => {});
           }
-          // Sync savings_accounts.current_value
+          // Sync savings_accounts (cash_balance for investment accounts with holdings, otherwise current_value)
           const oldSav = oldTx?.tx_type === "저축" ? (oldTx.linked_savings_id || null) : null;
           const oldAmt = Number(oldTx?.amount || 0);
           if (oldSav === linkedSav && oldSav && oldAmt !== amt) {
-            const sa = state.data.savings.find(x => x.id === oldSav);
-            if (sa) await rest(`savings_accounts?id=eq.${encodeURIComponent(oldSav)}`, "PATCH", { current_value: Math.max(0, Number(sa.current_value) + (amt - oldAmt)) }).catch(() => {});
+            await adjustSavingsBalanceWeb(oldSav, amt - oldAmt);
           } else if (oldSav !== linkedSav) {
-            if (oldSav) {
-              const saOld = state.data.savings.find(x => x.id === oldSav);
-              if (saOld) await rest(`savings_accounts?id=eq.${encodeURIComponent(oldSav)}`, "PATCH", { current_value: Math.max(0, Number(saOld.current_value) - oldAmt) }).catch(() => {});
-            }
-            if (linkedSav) {
-              const saNew = state.data.savings.find(x => x.id === linkedSav);
-              if (saNew) await rest(`savings_accounts?id=eq.${encodeURIComponent(linkedSav)}`, "PATCH", { current_value: Math.max(0, Number(saNew.current_value) + amt) }).catch(() => {});
-            }
+            if (oldSav) await adjustSavingsBalanceWeb(oldSav, -oldAmt);
+            if (linkedSav) await adjustSavingsBalanceWeb(linkedSav, amt);
           }
           const learn = document.getElementById("txLearn")?.checked;
-          if (learn && origMerch) {
+          if (learn && origMerch && !isOpaquePgMerchantWeb(origMerch)) {
             const kwNorm = origMerch.toLowerCase().replace(/\s+/g, "");
             const existingRule = state.data.rules.find(r => String(r.keyword || "").toLowerCase().replace(/\s+/g, "") === kwNorm);
             if (existingRule) {
@@ -1979,13 +1978,26 @@
             }, "resolution=merge-duplicates,return=minimal").catch(() => {});
           }
           if (linkedSav) {
-            const sa = state.data.savings.find(x => x.id === linkedSav);
-            if (sa) await rest(`savings_accounts?id=eq.${encodeURIComponent(linkedSav)}`, "PATCH", { current_value: Math.max(0, Number(sa.current_value) + amt) }).catch(() => {});
+            await adjustSavingsBalanceWeb(linkedSav, amt);
           }
           toast("추가되었습니다");
         }
         closeModal(); await refreshAll();
       } catch (err) { toast(err.message, true); }
+    }
+    function isOpaquePgMerchantWeb(m) {
+      const norm = String(m || "").toLowerCase().replace(/\s+/g, "");
+      if (!norm) return true;
+      return ["인터넷상거래","kg이니시스","이니시스","나이스페이","나이스정보","nhnkcp","kcp","한국사이버결제","토스페이먼츠","네이버페이","카카오페이","페이코","미확인가맹점"].some(k => norm === k || (k.length >= 4 && norm.includes(k)));
+    }
+    async function adjustSavingsBalanceWeb(accId, delta) {
+      const sa = state.data.savings.find(x => x.id === accId);
+      if (!sa || !delta) return;
+      const hasH = isInvestType(sa.account_type) && state.data.holdings.some(h => h.account_id === accId);
+      const patch = hasH
+        ? { cash_balance: Math.max(0, Number(sa.cash_balance || 0) + delta) }
+        : { current_value: Math.max(0, Number(sa.current_value || 0) + delta) };
+      await rest(`savings_accounts?id=eq.${encodeURIComponent(accId)}`, "PATCH", patch).catch(() => {});
     }
     async function deleteTx(id, merch, amt) {
       if (!confirm(`'${merch}' (${won(amt)}) 거래를 삭제할까요?`)) return;
@@ -1995,8 +2007,7 @@
         await rest(`transactions?id=eq.${encodeURIComponent(id)}`, "DELETE");
         await rest(`fixed_expense_logs?tx_id=eq.${encodeURIComponent(id)}`, "DELETE").catch(() => {});
         if (oldTx?.tx_type === "저축" && oldTx.linked_savings_id) {
-          const sa = state.data.savings.find(x => x.id === oldTx.linked_savings_id);
-          if (sa) await rest(`savings_accounts?id=eq.${encodeURIComponent(oldTx.linked_savings_id)}`, "PATCH", { current_value: Math.max(0, Number(sa.current_value) - Number(oldTx.amount || 0)) }).catch(() => {});
+          await adjustSavingsBalanceWeb(oldTx.linked_savings_id, -Number(oldTx.amount || 0));
         }
         toast("삭제되었습니다"); await refreshAll();
       } catch (err) { toast(err.message, true); }
@@ -3206,6 +3217,7 @@
                     <div><label class="text-[11px] text-[#6B7684]">수량</label><input id="inQty_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.quantity || 0)}" /></div>
                     <div><label class="text-[11px] text-[#6B7684]">단가 (${esc(n.currency)})</label><input id="inPx_${esc(n.id)}" type="number" step="any" class="inp py-1 tnum" value="${Number(n.unit_price || 0)}" /></div>
                   </div>`}
+              <label class="flex items-center gap-1.5 text-[11.5px] text-[#4E5968] cursor-pointer"><input id="inSyncCash_${esc(n.id)}" type="checkbox" checked class="accent-[#3182F6]" /> 계좌 예수금 자동 반영</label>
               <div class="flex gap-2">
                 <button data-id="${esc(n.id)}" onclick="ignoreInvNotif(this.dataset.id)" class="btn btn-gray flex-1">무시</button>
                 <button data-id="${esc(n.id)}" onclick="applyInvNotif(this.dataset.id)" class="btn btn-primary flex-1">반영</button>
@@ -3232,8 +3244,12 @@
         const h = (selectedHoldId ? freshAccHoldings.find(x => x.id === selectedHoldId) : null) ||
           findMatchingHoldingWeb(accId, n.ticker_or_name, freshAccHoldings, rawTkInput);
 
+        const syncCash = document.getElementById(`inSyncCash_${id}`)?.checked !== false;
+        let cashDeltaNative = 0;
+        let deletedHolding = false;
         if (n.event_type === "분배금") {
           const amtNative = Number(document.getElementById(`inAmt_${id}`)?.value ?? n.amount_native) || 0;
+          cashDeltaNative = amtNative;
           const dStr = todayStr();
           await rest("dividend_logs", "POST", {
             id: uid("DV"), account_id: accId, holding_id: h?.id || null,
@@ -3246,6 +3262,7 @@
           const q = Number(document.getElementById(`inQty_${id}`)?.value ?? n.quantity) || 0;
           const p = Number(document.getElementById(`inPx_${id}`)?.value ?? n.unit_price) || 0;
           if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(p) || p < 0) return toast("수량/단가를 올바르게 입력해 주세요.", true);
+          cashDeltaNative = n.event_type === "매수" ? -(q * p) : (q * p);
           if (h) {
             if (n.event_type === "매수") {
               const safeFx = (Number.isFinite(Number(state.data.fxRate)) && Number(state.data.fxRate) > 0) ? Number(state.data.fxRate) : 1400;
@@ -3254,7 +3271,13 @@
               const na = nq > 0 ? ((Number(h.quantity) * Number(h.avg_price)) + (q * pInH)) / nq : pInH;
               await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", { quantity: nq, avg_price: na, updated_at: new Date().toISOString() });
             } else {
-              await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", { quantity: Math.max(0, Number(h.quantity) - q), updated_at: new Date().toISOString() });
+              const nextQty = Math.max(0, Number(h.quantity) - q);
+              if (nextQty <= 1e-8) {
+                await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "DELETE");
+                deletedHolding = true;
+              } else {
+                await rest(`portfolio_holdings?id=eq.${encodeURIComponent(h.id)}`, "PATCH", { quantity: nextQty, updated_at: new Date().toISOString() });
+              }
             }
           } else if (n.event_type === "매도") {
             return toast("매도할 보유 종목을 선택해 주세요.", true);
@@ -3272,8 +3295,17 @@
             });
           }
         }
+        if (syncCash && Number.isFinite(cashDeltaNative) && Math.abs(cashDeltaNative) > 1e-8) {
+          const sa = state.data.savings.find(x => x.id === accId);
+          if (sa) {
+            const patch = n.currency === "USD"
+              ? { cash_balance_usd: Math.max(0, Number(sa.cash_balance_usd || 0) + cashDeltaNative) }
+              : { cash_balance: Math.max(0, Number(sa.cash_balance || 0) + Math.round(cashDeltaNative)) };
+            await rest(`savings_accounts?id=eq.${encodeURIComponent(accId)}`, "PATCH", patch).catch(() => {});
+          }
+        }
         const notifPatch = { status: "반영", matched_account_id: accId };
-        if (h?.id) notifPatch.matched_holding_id = h.id;
+        if (h?.id && !deletedHolding) notifPatch.matched_holding_id = h.id;
         await rest(`investment_notifications?id=eq.${encodeURIComponent(id)}`, "PATCH", notifPatch);
         closeModal(); toast(`'${n.ticker_or_name}' ${n.event_type} 반영 완료!`); await refreshAll();
       } catch (err) { toast(err.message, true); } finally { window._applyingInvNotifs?.delete(id); }

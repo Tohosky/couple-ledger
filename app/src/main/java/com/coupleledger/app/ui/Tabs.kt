@@ -242,6 +242,9 @@ fun HomeTab(
     onEditBudgets: () -> Unit,
     onAllowanceClick: (String) -> Unit = {},
     onOpenTriage: () -> Unit,
+    onOpenInvNotifs: () -> Unit = {},
+    jointIncludePlanned: Boolean = false,
+    onToggleJointIncludePlanned: (Boolean) -> Unit = {},
     onRegisterRecurring: (RecurringCandidate) -> Unit,
     onIgnoreRecurring: (String) -> Unit
 ) {
@@ -276,6 +279,30 @@ fun HomeTab(
                             Text("확인 후 카테고리 지정", fontSize = 12.sp, color = Color(0xFF8B6A2B))
                         }
                         Text("정리 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Amber)
+                    }
+                }
+            }
+        }
+
+        // 0.5 Conditional pending brokerage/investment notification banner on Home
+        if (d.pendingInvNotifs.isNotEmpty()) {
+            item {
+                Surface(
+                    color = AppColors.AmberSoft,
+                    border = BorderStroke(1.dp, AppColors.AmberBorder),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenInvNotifs)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("증권사 알림 확인 대기 ${d.pendingInvNotifs.size}건", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF92400E))
+                            Text("눌러서 수량·평단·분배금·예수금 반영", fontSize = 12.sp, color = Color(0xFF8B6A2B))
+                        }
+                        Text("확인 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Blue)
                     }
                 }
             }
@@ -395,7 +422,6 @@ fun HomeTab(
 
         // 3. Joint Category Breakdown (DEFAULT: actual spending only; toggle to include unpaid planned fixed!)
         item {
-            var jointIncludePlanned by remember { mutableStateOf(false) }
             val fixedById = d.fixedExpenses.associateBy { it.id }
             val paidIds = d.fixedLogs.map { it.fixedId }.toSet()
             val linkedFixedIds = txs.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() }.map { it.linkedFixedId }.toSet()
@@ -409,7 +435,7 @@ fun HomeTab(
                 actualByCat[resolvedCat] = (actualByCat[resolvedCat] ?: 0L) + t.amount
             }
             val plannedByCat = mutableMapOf<String, Long>()
-            d.fixedExpenses.filter { it.budgetType == "공동" && !Regex("^\\[(수입|이체)\\]").containsMatchIn(it.name) }.forEach { fx ->
+            d.fixedExpenses.filter { it.budgetType == "공동" && !Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(it.name) }.forEach { fx ->
                 if (!linkedFixedIds.contains(fx.id)) {
                     val resolvedCat = LedgerConstants.inferFixedCategory(fx.name, fx.matchKeywords)
                     if (paidIds.contains(fx.id)) {
@@ -459,7 +485,7 @@ fun HomeTab(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(if (active) Color.White else Color.Transparent)
-                                        .clickable { jointIncludePlanned = incPlan }
+                                        .clickable { onToggleJointIncludePlanned(incPlan) }
                                         .padding(horizontal = 9.dp, vertical = 4.dp)
                                 ) {
                                     Text(
@@ -486,7 +512,7 @@ fun HomeTab(
                     Surface(
                         color = AppColors.Bg,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().clickable { jointIncludePlanned = true }
+                        modifier = Modifier.fillMaxWidth().clickable { onToggleJointIncludePlanned(true) }
                     ) {
                         Text(
                             "미납 고정지출 예정 ${Fmt.won(unpaidJointTotal)} 별도 · 눌러서 합산 보기",
@@ -861,17 +887,18 @@ private fun AllowanceCard(title: String, budget: Long, spent: Long, color: Color
 @Composable
 fun FixedTab(
     d: DashboardState,
+    ownerFilter: String = d.role,
+    onOwnerFilterChange: (String) -> Unit = {},
     onToggleFixed: (FixedExpense, Boolean) -> Unit,
     onAddFixed: () -> Unit,
     onEditFixed: (FixedExpense) -> Unit,
     onRegisterRecurring: (RecurringCandidate) -> Unit,
     onIgnoreRecurring: (String) -> Unit
 ) {
-    var ownerFilter by remember(d.role) { mutableStateOf(d.role) }
     val logMap = d.fixedLogs.associateBy { it.fixedId }
     val linkedByFixed = d.monthTx.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() }.groupBy { it.linkedFixedId }
     val sorted = d.fixedExpenses
-        .filter { !Regex("^\\[(수입|이체)\\]").containsMatchIn(it.name) && (ownerFilter == "ALL" || it.owner == ownerFilter) }
+        .filter { !Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(it.name) && (ownerFilter == "ALL" || it.owner == ownerFilter) }
         .sortedBy { if (it.payDay == 0) 99 else it.payDay }
     var totalAll = 0L
     var totalPaid = 0L
@@ -932,7 +959,7 @@ fun FixedTab(
                 listOf("ALL" to "전체", "남편" to LedgerConstants.displayRole("남편"), "아내" to LedgerConstants.displayRole("아내")).forEach { (key, label) ->
                     FilterChip(
                         selected = ownerFilter == key,
-                        onClick = { ownerFilter = key },
+                        onClick = { onOwnerFilterChange(key) },
                         label = { Text(label, fontSize = 12.5.sp, fontWeight = if (ownerFilter == key) FontWeight.SemiBold else FontWeight.Medium) }
                     )
                 }
@@ -1073,12 +1100,17 @@ fun CalendarTab(
     onTxLongClick: (TxItem) -> Unit = onTxClick
 ) {
     val kw = searchKw.trim().lowercase()
+    val fixedById = d.fixedExpenses.associateBy { it.id }
     val filtered = d.monthTx.filter { t ->
         if (hideTransfers && t.txType == "이체" && calTypeFilter != "이체") return@filter false
         if (calFilter != "전체" && t.budgetType != calFilter) return@filter false
         if (calTypeFilter != "전체" && t.txType != calTypeFilter) return@filter false
         if (kw.isNotEmpty()) {
-            val hay = "${t.merchant} ${t.category} ${t.paymentMethod} ${t.memo}".lowercase()
+            val resolvedCat = if (t.category == "고정지출" && t.linkedFixedId.isNotEmpty()) {
+                val fx = fixedById[t.linkedFixedId]
+                if (fx != null) LedgerConstants.inferFixedCategory(fx.name, fx.matchKeywords) else ""
+            } else ""
+            val hay = "${t.merchant} ${t.category} $resolvedCat ${t.paymentMethod} ${t.memo}".lowercase()
             if (!hay.contains(kw)) return@filter false
         }
         true
@@ -1695,7 +1727,7 @@ fun InvestTab(
                     val isInv = LedgerConstants.isInvestAccount(acc.accountType)
                     val isTax = LedgerConstants.isTaxAdvAccount(acc.accountType)
                     val effVal = LedgerConstants.effectiveAccountValue(acc, d.holdings, d.usdKrwRate)
-                    val accH = d.holdings.filter { it.accountId == acc.id }.sortedByDescending { it.evalKrw(d.usdKrwRate) }
+                    val accH = d.holdings.filter { it.accountId == acc.id && it.quantity > 1e-8 }.sortedByDescending { it.evalKrw(d.usdKrwRate) }
                     val accHEval = accH.sumOf { it.evalKrw(d.usdKrwRate) }
                     val accHInv = accH.sumOf { it.investedKrw(d.usdKrwRate) }
                     val accPl = accHEval - accHInv

@@ -774,11 +774,21 @@ class SupabaseClient(private val cache: LocalCache) {
 
     private fun adjustSavingsCurrentValue(savingsId: String, delta: Long, accessToken: String) {
         val enc = URLEncoder.encode(savingsId, "UTF-8")
-        val arr = getJsonArray("savings_accounts?select=current_value&id=eq.$enc&limit=1", accessToken)
+        val arr = getJsonArray("savings_accounts?select=account_type,current_value,cash_balance&id=eq.$enc&limit=1", accessToken)
         if (arr.length() == 0) return
-        val cur = arr.getJSONObject(0).optLong("current_value", 0L)
-        val next = (cur + delta).coerceAtLeast(0L)
-        patchRest("savings_accounts?id=eq.$enc", JSONObject().apply { put("current_value", next) }, accessToken)
+        val o = arr.getJSONObject(0)
+        val accType = o.optString("account_type", "")
+        val hasHoldings = LedgerConstants.isInvestAccount(accType) &&
+            runCatching { getJsonArray("portfolio_holdings?select=id&account_id=eq.$enc&limit=1", accessToken).length() > 0 }.getOrDefault(false)
+        if (hasHoldings) {
+            val curCash = o.optLong("cash_balance", 0L)
+            val nextCash = (curCash + delta).coerceAtLeast(0L)
+            patchRest("savings_accounts?id=eq.$enc", JSONObject().apply { put("cash_balance", nextCash) }, accessToken)
+        } else {
+            val cur = o.optLong("current_value", 0L)
+            val next = (cur + delta).coerceAtLeast(0L)
+            patchRest("savings_accounts?id=eq.$enc", JSONObject().apply { put("current_value", next) }, accessToken)
+        }
     }
 
     /**
@@ -1950,7 +1960,8 @@ class SupabaseClient(private val cache: LocalCache) {
         unitPrice: Double,
         amountNative: Double,
         fxRate: Double,
-        overrideTicker: String? = null
+        overrideTicker: String? = null,
+        syncCash: Boolean = true
     ) = ingestMutex.withLock {
         withContext(Dispatchers.IO) {
             val session = ensureValidSession()
@@ -1996,6 +2007,7 @@ class SupabaseClient(private val cache: LocalCache) {
                 freshAccHoldings.firstOrNull { it.id == hid }
             } ?: LedgerConstants.findMatchingHolding(accountId, notif.tickerOrName, freshAccHoldings, overrideTicker)
 
+            var deletedHoldingOnFullSell = false
             if (notif.eventType == "분배금") {
                 val krwAmt = kotlin.math.round(amountNative * (if (notif.currency == "USD") fxRate else 1.0)).toLong()
                 addDividendLog(
@@ -2041,14 +2053,19 @@ class SupabaseClient(private val cache: LocalCache) {
                         )
                     } else {
                         val newQty = (resolvedHolding.quantity - qty).coerceAtLeast(0.0)
-                        patchRest(
-                            "portfolio_holdings?id=eq.$enc",
-                            JSONObject().apply {
-                                put("quantity", newQty)
-                                put("updated_at", nowIso)
-                            },
-                            session.accessToken
-                        )
+                        if (newQty <= 1e-8) {
+                            deleteRest("portfolio_holdings?id=eq.$enc", session.accessToken)
+                            deletedHoldingOnFullSell = true
+                        } else {
+                            patchRest(
+                                "portfolio_holdings?id=eq.$enc",
+                                JSONObject().apply {
+                                    put("quantity", newQty)
+                                    put("updated_at", nowIso)
+                                },
+                                session.accessToken
+                            )
+                        }
                     }
                 } else if (notif.eventType == "매도") {
                     throw IllegalStateException("매도할 보유 종목을 먼저 선택해 주세요.")
@@ -2072,13 +2089,37 @@ class SupabaseClient(private val cache: LocalCache) {
                 }
             }
 
+            if (syncCash) {
+                val cashDeltaNative = when (notif.eventType) {
+                    "분배금" -> amountNative
+                    "매수" -> -(qty * unitPrice)
+                    "매도" -> (qty * unitPrice)
+                    else -> 0.0
+                }
+                if (cashDeltaNative.isFinite() && kotlin.math.abs(cashDeltaNative) > 1e-8) {
+                    runCatching {
+                        val cashArr = getJsonArray("savings_accounts?select=cash_balance,cash_balance_usd&id=eq.$encAcc&limit=1", session.accessToken)
+                        if (cashArr.length() > 0) {
+                            val co = cashArr.getJSONObject(0)
+                            if (notif.currency == "USD") {
+                                val nextUsd = (co.optDouble("cash_balance_usd", 0.0) + cashDeltaNative).coerceAtLeast(0.0)
+                                patchRest("savings_accounts?id=eq.$encAcc", JSONObject().apply { put("cash_balance_usd", nextUsd) }, session.accessToken)
+                            } else {
+                                val nextKrw = (co.optLong("cash_balance", 0L) + kotlin.math.round(cashDeltaNative).toLong()).coerceAtLeast(0L)
+                                patchRest("savings_accounts?id=eq.$encAcc", JSONObject().apply { put("cash_balance", nextKrw) }, session.accessToken)
+                            }
+                        }
+                    }
+                }
+            }
+
             val encN = URLEncoder.encode(notif.id, "UTF-8")
             patchRest(
                 "investment_notifications?id=eq.$encN",
                 JSONObject().apply {
                     put("status", "반영")
                     put("matched_account_id", accountId)
-                    if (resolvedHolding != null) put("matched_holding_id", resolvedHolding.id)
+                    if (resolvedHolding != null && !deletedHoldingOnFullSell) put("matched_holding_id", resolvedHolding.id)
                 },
                 session.accessToken
             )
@@ -2305,6 +2346,44 @@ class SupabaseClient(private val cache: LocalCache) {
     /**
      * Used directly by Android NotificationListenerService (replaces Automate + Apps Script)
      */
+    /**
+     * Replays any bank/card/brokerage notifications queued locally while offline.
+     * Returns count of successfully replayed items.
+     */
+    suspend fun flushPendingNotifQueue(): Int = withContext(Dispatchers.IO) {
+        val queued = cache.getPendingNotifs()
+        if (queued.isEmpty()) return@withContext 0
+        if (cache.getSession() == null) return@withContext 0
+        val nowMs = System.currentTimeMillis()
+        val remaining = mutableListOf<PendingRawNotif>()
+        var flushed = 0
+        var networkBroken = false
+        for (item in queued) {
+            if (nowMs - item.tsMs > 72L * 3_600_000L) continue
+            if (networkBroken) {
+                remaining.add(item)
+                continue
+            }
+            try {
+                if (item.isBrokerage) {
+                    ingestBrokerageNotification(item.pkg, item.title, item.body)
+                } else {
+                    ingestPushNotification(item.pkg, item.title, item.body)
+                }
+                flushed++
+            } catch (e: Exception) {
+                remaining.add(item)
+                if (e.message?.contains("UNAUTHORIZED") == true) {
+                    networkBroken = true
+                } else {
+                    networkBroken = true
+                }
+            }
+        }
+        cache.savePendingNotifs(remaining)
+        flushed
+    }
+
     suspend fun ingestPushNotification(pkg: String, title: String, body: String): String = ingestMutex.withLock {
         withContext(Dispatchers.IO) {
             ingestPushNotificationLocked(pkg, title, body)

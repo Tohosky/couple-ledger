@@ -24,8 +24,8 @@ android {
         applicationId = "com.coupleledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "3.7.9"
+        versionCode = 40
+        versionName = "3.8.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://fjuwzceabljxpchbftdu.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AAu_2ZQwICzP1LWqn_ivag_2KxQAISD\"")
@@ -33,7 +33,7 @@ android {
         buildConfigField(
             "String",
             "RELEASE_NOTES",
-            "\"• [오프라인 캐시 완전화] LocalCache에 스냅샷·배당·배당일정·투자알림·원본로그 5개 필드 저장 추가\\n• [알림·중복매칭 정밀화] InboxStyle(EXTRA_TEXT_LINES) 지원, 부부이름 정규식 이스케이프·소문자화, 짧은 키워드 반복후보 오탐 제거, Tier 2 별칭 규칙 이후 카테고리 규칙 계속 적용, AppUpdater 동시 다운로드 차단\\n• [UI·모달 안정성] 딥링크 미발견 시 해제+안내, 로그인 중복조회 제거, 고정지출 배지 공동항목 포함, 달력 환불 부호·색상 수정, 예산창 배경갱신 시 입력값 보존, 정기연결됨 버튼 비활성화, 보유종목 시장 전환 시 이전 가격 초기화\\n• [웹 추가 보완] refreshAll 응답 역전 방지, 타 월 거래 입력 시 고정지출 로그 재조회, 배우자 고정지출 필터·소유자 표기, 재연결 시 기존 고정로그 정리, 시세 갱신 개별 오류 격리, SW clients.claim 추가\""
+            "\"• [입출금·이체·결제 파서 최종판] 성 포함 부부이름(김희찬/김지혜) 이체 인식, 급여+본인이름 오분류 수정, 실제 승인·결제 알림의 혜택·쿠폰·이벤트 문구 오차단 방지\\n• [증권사·코인 알림 완전화] 토스증권 매수·매도·구매·판매·배당($) 인식, 1주당 단가 및 USD/$·달러 접미사 파싱, 한투 $ 자동매수 통화 인식, 단가 미표기 총액 곱셈(10~100배) 뻥튀기 수정\\n• [예수금 자동 연동·전량매도 정리] 투자계좌 저축 연결 시 예수금 반영, 매수·매도·분배금 반영 시 예수금 자동 증감 체크박스(기본 ON), 전량 매도(0주) 시 유령 종목 자동 삭제\\n• [오프라인 큐·UX 마무리] 네트워크 단절 알림 로컬 재전송 큐, PG사 가맹점(인터넷상거래 등) 자동학습 차단, 홈 증권사 알림 배너·하단 배지, 미확인 정리 수입 칩·저축계좌 1탭 연결, 달력 고정지출 분류 검색, 홈/고정지출 필터 유지, 투자알림 처리중 자동해제\""
         )
     }
 

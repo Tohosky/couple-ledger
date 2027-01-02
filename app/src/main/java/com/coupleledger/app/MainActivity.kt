@@ -142,6 +142,8 @@ private fun CoupleLedgerRoot(
     var screenshotAccount by remember { mutableStateOf<SavingsAccount?>(null) }
     var showNewDividend by remember { mutableStateOf(false) }
     var showInvNotifs by remember { mutableStateOf(false) }
+    var jointIncludePlanned by remember { mutableStateOf(false) }
+    var fixedOwnerFilter by remember { mutableStateOf("ALL") }
     var quotesRefreshing by remember { mutableStateOf(false) }
     var benchmarks by remember { mutableStateOf(initialDashboard?.benchmarks ?: MarketBenchmarks.default()) }
     var lastBenchSyncMs by remember { mutableLongStateOf(0L) }
@@ -195,6 +197,7 @@ private fun CoupleLedgerRoot(
 
     var lastQuoteSyncMs by remember { mutableLongStateOf(0L) }
     var refreshSeq by remember { mutableStateOf(0) }
+    var lastQueueFlushMs by remember { mutableLongStateOf(0L) }
 
     fun refreshData(month: String = selectedMonth) {
         if (session == null) return
@@ -202,6 +205,11 @@ private fun CoupleLedgerRoot(
         refreshing = true
         scope.launch {
             try {
+                val nowFlush = System.currentTimeMillis()
+                if (nowFlush - lastQueueFlushMs > 15_000L) {
+                    lastQueueFlushMs = nowFlush
+                    runCatching { client.flushPendingNotifQueue() }
+                }
                 val res = client.fetchDashboard(month).copy(benchmarks = benchmarks)
                 if (mySeq != refreshSeq || session == null) return@launch
                 dash = res
@@ -347,7 +355,7 @@ private fun CoupleLedgerRoot(
                             Surface(
                                 color = AppColors.Bg, shape = CircleShape,
                                 modifier = Modifier.size(30.dp).clickable {
-                                    val prev = YearMonth.parse(selectedMonth).minusMonths(1).toString()
+                                    val prev = runCatching { YearMonth.parse(selectedMonth) }.getOrElse { YearMonth.now(kstZone) }.minusMonths(1).toString()
                                     selectedMonth = prev
                                     selectedDay = ""
                                     cache.loadDashboard(role, prev)?.let { dash = it }
@@ -360,7 +368,7 @@ private fun CoupleLedgerRoot(
                             Surface(
                                 color = AppColors.Bg, shape = CircleShape,
                                 modifier = Modifier.size(30.dp).clickable {
-                                    val next = YearMonth.parse(selectedMonth).plusMonths(1).toString()
+                                    val next = runCatching { YearMonth.parse(selectedMonth) }.getOrElse { YearMonth.now(kstZone) }.plusMonths(1).toString()
                                     selectedMonth = next
                                     selectedDay = ""
                                     cache.loadDashboard(role, next)?.let { dash = it }
@@ -483,8 +491,11 @@ private fun CoupleLedgerRoot(
                             currentTab = tabId
                         },
                         icon = {
+                            val invPendingCount = curDash?.pendingInvNotifs?.size ?: 0
                             if (tabId == "fixed" && unpaidCount > 0) {
                                 BadgedBox(badge = { Badge(containerColor = AppColors.Amber) { Text("$unpaidCount") } }) { Icon(icon, title) }
+                            } else if (tabId == "invest" && invPendingCount > 0) {
+                                BadgedBox(badge = { Badge(containerColor = AppColors.Amber) { Text("$invPendingCount") } }) { Icon(icon, title) }
                             } else {
                                 Icon(icon, title)
                             }
@@ -534,6 +545,9 @@ private fun CoupleLedgerRoot(
                             currentTab = "calendar"
                         },
                         onOpenTriage = { showTriageModal = true },
+                        onOpenInvNotifs = { showInvNotifs = true },
+                        jointIncludePlanned = jointIncludePlanned,
+                        onToggleJointIncludePlanned = { jointIncludePlanned = it },
                         onRegisterRecurring = { cand ->
                             dash = curDash.copy(recurringCandidates = curDash.recurringCandidates.filterNot { it.merchantKey == cand.merchantKey })
                             toast("'${cand.merchant}' 고정지출 등록 중...")
@@ -573,6 +587,8 @@ private fun CoupleLedgerRoot(
                     )
                     "fixed" -> FixedTab(
                         d = curDash,
+                        ownerFilter = fixedOwnerFilter,
+                        onOwnerFilterChange = { fixedOwnerFilter = it },
                         onToggleFixed = { f, nextPaid ->
                             val latest = dash ?: curDash
                             val hasLinkedTx = latest.monthTx.any { it.txType == "지출" && it.linkedFixedId == f.id }
@@ -962,6 +978,7 @@ private fun CoupleLedgerRoot(
             items = curDash.unconfirmedTx,
             activeRole = role,
             customCategories = curDash.customCategories,
+            savingsAccounts = curDash.savings,
             onDismiss = { showTriageModal = false },
             onPatch = { id, patch, msg ->
                 val cleanPatch = patch.mapValues { (_, v) -> v ?: org.json.JSONObject.NULL }
@@ -980,14 +997,14 @@ private fun CoupleLedgerRoot(
                 scope.launch {
                     try {
                         client.updateTransaction(tx.id, cleanPatch)
-                        val learned = if (learn && tx.merchant.trim().length >= 2) {
+                        val learned = if (learn && tx.merchant.trim().length >= 2 && !NotificationParser.isOpaquePgMerchant(tx.merchant)) {
                             runCatching {
                                 client.upsertMerchantAliasRule(
                                     keywordRaw = tx.merchant,
                                     displayName = "",
                                     txType = patch["tx_type"]?.toString() ?: tx.txType,
                                     category = patch["category"]?.toString() ?: tx.category,
-                                    budgetOverride = patch["budget_type"]?.toString().orEmpty()
+                                    budgetOverride = if (patch["budget_type"]?.toString() == "공동") "공동" else ""
                                 )
                                 true
                             }.getOrDefault(false)
@@ -1169,7 +1186,7 @@ private fun CoupleLedgerRoot(
             activeRole = role,
             usdKrwRate = curDash.usdKrwRate,
             onDismiss = { showInvNotifs = false },
-            onApply = { notif, accId, holdId, qty, price, amt, overrideTk ->
+            onApply = { notif, accId, holdId, qty, price, amt, overrideTk, syncCash ->
                 scope.launch {
                     try {
                         client.applyInvestmentNotification(
@@ -1181,7 +1198,8 @@ private fun CoupleLedgerRoot(
                             unitPrice = price,
                             amountNative = amt,
                             fxRate = curDash.usdKrwRate,
-                            overrideTicker = overrideTk
+                            overrideTicker = overrideTk,
+                            syncCash = syncCash
                         )
                         toast("'${notif.tickerOrName}' ${notif.eventType} 반영 완료!")
                         refreshData()

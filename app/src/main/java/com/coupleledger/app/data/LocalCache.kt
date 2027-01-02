@@ -14,6 +14,14 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+data class PendingRawNotif(
+    val pkg: String,
+    val title: String,
+    val body: String,
+    val isBrokerage: Boolean,
+    val tsMs: Long
+)
+
 class LocalCache(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("couple_ledger_prefs", Context.MODE_PRIVATE)
@@ -117,6 +125,49 @@ class LocalCache(context: Context) {
         val keepVer = getLastSeenVersionCode()
         prefs.edit().clear().apply()
         if (keepVer > 0) setLastSeenVersionCode(keepVer)
+    }
+
+    fun getPendingNotifs(): List<PendingRawNotif> {
+        return try {
+            val raw = prefs.getString("pending_notif_queue", null) ?: return emptyList()
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                PendingRawNotif(
+                    pkg = o.optString("pkg", ""),
+                    title = o.optString("title", ""),
+                    body = o.optString("body", ""),
+                    isBrokerage = o.optBoolean("isBrokerage", false),
+                    tsMs = o.optLong("tsMs", 0L)
+                )
+            }.filter { it.pkg.isNotEmpty() && (it.title.isNotEmpty() || it.body.isNotEmpty()) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun savePendingNotifs(list: List<PendingRawNotif>) {
+        val arr = JSONArray()
+        list.takeLast(50).forEach { item ->
+            arr.put(JSONObject().apply {
+                put("pkg", item.pkg)
+                put("title", item.title)
+                put("body", item.body)
+                put("isBrokerage", item.isBrokerage)
+                put("tsMs", item.tsMs)
+            })
+        }
+        prefs.edit().putString("pending_notif_queue", arr.toString()).commit()
+    }
+
+    fun enqueuePendingNotif(pkg: String, title: String, body: String, isBrokerage: Boolean, nowMs: Long = System.currentTimeMillis()) {
+        val cur = getPendingNotifs().toMutableList()
+        val isDup = cur.any {
+            it.pkg == pkg && it.title == title && it.body == body && (nowMs - it.tsMs) in 0..60_000L
+        }
+        if (isDup) return
+        cur.add(PendingRawNotif(pkg, title, body, isBrokerage, nowMs))
+        savePendingNotifs(cur.takeLast(50))
     }
 
     private val kstZone = java.time.ZoneId.of("Asia/Seoul")

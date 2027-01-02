@@ -34,9 +34,9 @@ object NotificationParser {
     private val MSG_KEYWORD_REGEX = Regex("(?s).*(승인|결제|출금|입금|취소|이체|카드).*")
     private val PAY_DUP_CARD_REGEX = Regex("(?s).*(?:(?:신한|국민|KB|현대|삼성|롯데|우리|하나|BC|농협)\\s*(?:카드|체크|신용)|체크카드|신용카드).*")
 
-    private val NOISE_KEYWORDS = listOf(
-        "이벤트", "쿠폰", "청구서", "결제예정", "결제 예정", "인증번호",
-        "광고", "(광고)", "혜택", "프로모션", "출석체크", "당첨",
+    private val HARD_NOISE_KEYWORDS = listOf(
+        "청구서", "결제예정", "결제 예정", "인증번호",
+        "광고", "(광고)", "프로모션", "출석체크", "당첨",
         "명세서", "한도상향", "대출안내", "대출상담", "대출한도", "대출광고", "대출모집",
         "금리안내", "만기안내",
         "로그인", "보안코드", "OTP", "자동이체예정", "자동이체 예정", "출금예정", "출금 예정", "포인트적립안내",
@@ -45,6 +45,7 @@ object NotificationParser {
         "분배금 입금 안내", "앱이 실행중", "실행중입니다",
         "세뱃돈(흰봉투)", "흰봉투", "혜택 받기"
     )
+    private val SOFT_NOISE_KEYWORDS = listOf("이벤트", "쿠폰", "혜택")
 
     private val BUILTIN_MERCHANT_ALIASES = listOf(
         "주식회사비케이알" to "버거킹",
@@ -218,7 +219,7 @@ object NotificationParser {
         ".*(meritz|imeritz|truefriend|koreainvest|kbsec|mable|nhsec|namuh|miraeasset|shinhaninvest|alpha|samsungpop|mpop|kiwoom|hero|hanasec|toss|dunamu|upbit|bithumb).*?",
         RegexOption.IGNORE_CASE
     )
-    private val BROKERAGE_EVENT_REGEX = Regex("(?s).*(매수\\s*체결|매도\\s*체결|자동매수\\s*체결|자동매도\\s*체결|체결\\s*안내|체결\\s*완료|체결수량|체결단가|주식\\s*매수|주식\\s*매도|분배금\\s*입금|배당금\\s*입금|해외주식\\s*분배금|현금배당|국내주식\\s*매수|국내주식\\s*매도|해외주식\\s*매수|해외주식\\s*매도|주문\\s*체결).*")
+    private val BROKERAGE_EVENT_REGEX = Regex("(?s).*(매수\\s*체결|매도\\s*체결|자동매수\\s*체결|자동매도\\s*체결|매수\\s*완료|매도\\s*완료|구매\\s*완료|판매\\s*완료|체결\\s*안내|체결\\s*완료|체결수량|체결단가|주식\\s*매수|주식\\s*매도|분배금\\s*입금|배당금\\s*입금|분배금\\s*지급|배당금\\s*지급|배당금이\\s*들어왔|분배금이\\s*들어왔|해외주식\\s*분배금|현금배당|국내주식\\s*매수|국내주식\\s*매도|해외주식\\s*매수|해외주식\\s*매도|주문\\s*체결).*")
     private val BROKERAGE_NON_EXEC_REGEX = Regex("(?s).*(미체결\\s*안내|주문\\s*접수|주문\\s*취소|정정\\s*주문|취소\\s*수량|앱이\\s*실행중).*")
 
     private val BROKERAGE_NAME_MAP = listOf(
@@ -256,7 +257,7 @@ object NotificationParser {
         if (Regex("(?<!\\d)0+(?:\\.0+)?\\s*(?:주|개)\\s*(?:매수|매도)?\\s*체결").containsMatchIn(combined) && !hasPosFill) return false
         val pLow = pkg.lowercase()
         val isBrokerageApp = BROKERAGE_PKG_REGEX.matches(pLow) || pLow.contains("messaging") || pLow.contains("kakao.talk")
-        val hasBrokerageWord = Regex("(증권|나무|mPOP|M-able|알파|원큐프로|체결|자동매수체결|자동매도체결|분배금|현금배당|계좌번호|업비트|빗썸|가상자산|코인|원화마켓)", RegexOption.IGNORE_CASE).containsMatchIn(combined)
+        val hasBrokerageWord = Regex("(증권|나무|mPOP|M-able|알파|원큐프로|체결|자동매수체결|자동매도체결|매수\\s*완료|매도\\s*완료|구매\\s*완료|판매\\s*완료|분배금|배당금|현금배당|토스증권|계좌번호|업비트|빗썸|가상자산|코인|원화마켓)", RegexOption.IGNORE_CASE).containsMatchIn(combined)
         return isBrokerageApp && hasBrokerageWord
     }
 
@@ -280,9 +281,9 @@ object NotificationParser {
         }
 
         val eventType = when {
-            Regex("(분배금|배당금|현금배당|배당\\s*입금)").containsMatchIn(full) -> "분배금"
-            Regex("(매도)").containsMatchIn(full) -> "매도"
-            Regex("(매수)").containsMatchIn(full) -> "매수"
+            Regex("(분배금|배당금|현금배당|배당\\s*입금|배당금이|분배금이)").containsMatchIn(full) -> "분배금"
+            Regex("(매도|판매)").containsMatchIn(full) -> "매도"
+            Regex("(매수|구매)").containsMatchIn(full) -> "매수"
             else -> return ParsedBrokerageEvent(ok = false)
         }
 
@@ -296,6 +297,7 @@ object NotificationParser {
             if (segs.size >= 4) {
                 val stockName = segs[1].take(40)
                 val kQty = Regex("([\\d,]+(?:\\.\\d+)?)").find(segs[2])?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+                val kUsd = segs[3].contains("$") || segs[3].contains("USD", ignoreCase = true)
                 val kPrice = Regex("([\\d,]+(?:\\.\\d+)?)").find(segs[3])?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
                 if (stockName.isNotEmpty() && kQty > 0.0) {
                     return ParsedBrokerageEvent(
@@ -306,7 +308,7 @@ object NotificationParser {
                         tickerOrName = stockName,
                         quantity = kQty,
                         unitPrice = kPrice,
-                        currency = "KRW",
+                        currency = if (kUsd) "USD" else "KRW",
                         amountNative = if (kPrice > 0.0) kQty * kPrice else 0.0
                     )
                 }
@@ -314,7 +316,7 @@ object NotificationParser {
         }
 
         val accountHint = Regex("계좌(?:번호)?\\s*[:：]?\\s*([\\d*\\-]{4,20})").find(full)?.groupValues?.get(1)?.trim().orEmpty()
-        val isUsd = Regex("(?:\\bUSD\\s*[\\d,]|\\$\\s*[\\d,]|세후(?:금액|배당)?\\s*[:：]?\\s*(?:USD|\\$)|(?:체결단가|체결가격|단가)\\s*[:：]?\\s*(?:USD|\\$))", RegexOption.IGNORE_CASE).containsMatchIn(full)
+        val isUsd = Regex("(?:\\bUSD\\s*[\\d,]|\\$\\s*[\\d,]|[\\d,]+(?:\\.\\d+)?\\s*(?:USD|달러)|세후(?:금액|배당)?\\s*[:：]?\\s*(?:USD|\\$)|(?:체결단가|체결가격|단가|1주당|주당)\\s*[:：]?\\s*(?:USD|\\$))", RegexOption.IGNORE_CASE).containsMatchIn(full)
             || (!Regex("[\\d,]+\\s*원").containsMatchIn(full) && Regex("\\bUSD\\b", RegexOption.IGNORE_CASE).containsMatchIn(full))
         val currency = if (isUsd) "USD" else "KRW"
 
@@ -337,8 +339,10 @@ object NotificationParser {
         }
 
         if (eventType == "분배금") {
-            val usdAmt = Regex("세후(?:금액|배당)?\\s*[:：]?\\s*USD\\s*([\\d,]+(?:\\.\\d+)?)").find(full)?.groupValues?.get(1)
-                ?: Regex("USD\\s*([\\d,]+(?:\\.\\d+)?)").find(full)?.groupValues?.get(1)
+            val usdAmt = Regex("세후(?:금액|배당)?\\s*[:：]?\\s*(?:USD|\\$)\\s*([\\d,]+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(full)?.groupValues?.get(1)
+                ?: Regex("세후(?:금액|배당)?\\s*[:：]?\\s*([\\d,]+(?:\\.\\d+)?)\\s*(?:USD|달러)", RegexOption.IGNORE_CASE).find(full)?.groupValues?.get(1)
+                ?: Regex("(?:USD|\\$)\\s*([\\d,]+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(full)?.groupValues?.get(1)
+                ?: Regex("([\\d,]+(?:\\.\\d+)?)\\s*(?:USD|달러)", RegexOption.IGNORE_CASE).find(full)?.groupValues?.get(1)
             val krwAmt = Regex("세후(?:금액|배당)?\\s*[:：]?\\s*(?:KRW|원화)?\\s*([\\d,]+)\\s*원?").find(full)?.groupValues?.get(1)
                 ?: Regex("([\\d,]+)\\s*원").find(full)?.groupValues?.get(1)
             val amt = if (isUsd) {
@@ -363,33 +367,35 @@ object NotificationParser {
             ?: Regex("([\\d,]+(?:\\.\\d+)?)\\s*(?:주|개)").find(nonFillStripped)?.groupValues?.get(1))
             ?.replace(",", "")?.toDoubleOrNull() ?: 0.0
 
-        val isCryptoBroker = brokerage == "업비트" || brokerage == "빗썸"
-        val hasExplicitUnitPrice = Regex("(?:체결단가|체결가격|단가)").containsMatchIn(full)
+        val hasExplicitUnitPrice = Regex("(?:체결단가|체결가격|단가|1주당|주당)").containsMatchIn(full)
         val rawFallbackAmt = if (isUsd) {
-            (Regex("(?:USD|\\$)\\s*([\\d,]+(?:\\.\\d+)?)").find(full)?.groupValues?.get(1))
+            (Regex("(?:USD|\\$)\\s*([\\d,]+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(full)?.groupValues?.get(1)
+                ?: Regex("([\\d,]+(?:\\.\\d+)?)\\s*(?:USD|달러)", RegexOption.IGNORE_CASE).find(full)?.groupValues?.get(1))
                 ?.replace(",", "")?.toDoubleOrNull() ?: 0.0
         } else {
             Regex("([\\d,]+)\\s*원").find(full)?.groupValues?.get(1)
                 ?.replace(",", "")?.toDoubleOrNull() ?: 0.0
         }
         val explicitUnitPrice = if (isUsd) {
-            Regex("(?:체결단가|체결가격|단가)\\s*[:：]?\\s*(?:USD|\\$)?\\s*([\\d,]+(?:\\.\\d+)?)").find(full)?.groupValues?.get(1)
+            Regex("(?:체결단가|체결가격|단가|1주당|주당)\\s*[:：]?\\s*(?:USD|\\$)?\\s*([\\d,]+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(full)?.groupValues?.get(1)
                 ?.replace(",", "")?.toDoubleOrNull() ?: 0.0
         } else {
-            Regex("(?:체결단가|체결가격|단가)\\s*[:：]?\\s*([\\d,]+(?:\\.\\d+)?)\\s*원?").find(full)?.groupValues?.get(1)
+            Regex("(?:체결단가|체결가격|단가|1주당|주당)\\s*[:：]?\\s*([\\d,]+(?:\\.\\d+)?)\\s*원?").find(full)?.groupValues?.get(1)
                 ?.replace(",", "")?.toDoubleOrNull() ?: 0.0
         }
 
         // Never treat 0-share / unfilled orders as buy/sell executions
         if (qty <= 0.0) return ParsedBrokerageEvent(ok = false)
-        val isCryptoTotalHint = isCryptoBroker && !hasExplicitUnitPrice && qty < 1.0 && rawFallbackAmt > 0.0
+        // When no explicit unit price keyword is present, treat the stated amount as the TOTAL execution amount
+        // so "10주 550,000원" / "100개 350,000원" / "2주 80,000원" never multiply total * qty!
+        val isTotalFallback = !hasExplicitUnitPrice && explicitUnitPrice <= 0.0 && rawFallbackAmt > 0.0
         val unitPrice = when {
             explicitUnitPrice > 0.0 -> explicitUnitPrice
-            isCryptoTotalHint -> rawFallbackAmt / qty
+            isTotalFallback -> rawFallbackAmt / qty
             else -> rawFallbackAmt
         }
         val totalAmt = when {
-            isCryptoTotalHint -> rawFallbackAmt
+            isTotalFallback -> rawFallbackAmt
             unitPrice > 0.0 -> qty * unitPrice
             else -> 0.0
         }
@@ -451,7 +457,10 @@ object NotificationParser {
         if ((appLow.contains("kakao.talk") || appLow.contains("messaging")) &&
             Regex("주문번호\\s*[:：▶·]?|주문이\\s*(?:정상적으로\\s*)?(?:접수|완료)|결제\\s*(?:수단|방법)\\s*[:：▶·\\n]|▶\\s*(?:상품명|제품명|결제\\s*금액|결제\\s*방법|결제\\s*수단|주문번호)|(?:제품명|상품명)\\s*[:：▶·\\n]|정기결제\\s*완료\\s*안내|구독\\s*중인\\s*상품|새로운\\s*구독\\s*기간").containsMatchIn(combined)
         ) return true
-        return NOISE_KEYWORDS.any { combined.contains(it) }
+        if (HARD_NOISE_KEYWORDS.any { combined.contains(it) }) return true
+        val looksLikeRealTx = Regex("(?:승인|결제완료|결제\\s*완료|결제되었습니다|일시불|할부|체크승인|신용승인|출금|입금)").containsMatchIn(combined)
+        if (!looksLikeRealTx && SOFT_NOISE_KEYWORDS.any { combined.contains(it) }) return true
+        return false
     }
 
     fun normalizeAppDisplayName(app: String): String {
@@ -543,12 +552,13 @@ object NotificationParser {
             if (leftIsCouple && rightIsSelf) return true
             if (leftIsOwnAcc && (rightIsSelf || rightIsWallet)) return true
         }
-        // Non-arrow bank deposit/withdrawal alerts with own or spouse name (e.g. Woori "[입금] 홍길동 1,000,000원 1002-000-000***계좌")
-        // Exclude account-holder greetings followed by "님" (e.g. "홍길동님 급여").
-        if (Regex("(입출금알림|\\[입금\\]|\\[출금\\]|전자금융입금|타행입금|오픈뱅킹입금)").containsMatchIn(compact) ||
-            (Regex("(입금|출금)").containsMatchIn(compact) && !Regex("(급여|월급|상여|보너스|배당|환급)").containsMatchIn(compact))
+        // Non-arrow bank deposit/withdrawal alerts with own or spouse name (e.g. Woori "[입금] 김희찬 1,000,000원 1002-000-000***계좌")
+        // Exclude salary/bonus/dividend/refund deposits and account-holder greetings followed by "님".
+        if (!Regex("(급여|월급|상여|보너스|배당|환급)").containsMatchIn(compact) &&
+            (Regex("(입출금알림|\\[입금\\]|\\[출금\\]|전자금융입금|타행입금|오픈뱅킹입금)").containsMatchIn(compact) ||
+                Regex("(입금|출금)").containsMatchIn(compact))
         ) {
-            if (COUPLE_NAMES.any { name -> Regex("(?:^|\\[입금\\]|\\[출금\\]|\\s|원)${Regex.escape(name)}(?!\\s*님)(?:\\s|\\d|\\(|계좌|$)").containsMatchIn(full) }) {
+            if (COUPLE_NAMES.any { name -> Regex("(?:^|\\[입금\\]|\\[출금\\]|\\s|원)[가-힣]?${Regex.escape(name)}(?!\\s*님)(?:\\s|\\d|\\(|계좌|$)").containsMatchIn(full) }) {
                 return true
             }
         }
