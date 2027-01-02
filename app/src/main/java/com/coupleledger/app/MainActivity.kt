@@ -997,7 +997,7 @@ private fun CoupleLedgerRoot(
                 scope.launch {
                     try {
                         client.updateTransaction(tx.id, cleanPatch)
-                        val learned = if (learn && tx.merchant.trim().length >= 2 && !NotificationParser.isOpaquePgMerchant(tx.merchant)) {
+                        val learned = if (learn && tx.merchant.trim().length >= 2 && !com.coupleledger.app.parser.NotificationParser.isOpaquePgMerchant(tx.merchant)) {
                             runCatching {
                                 client.upsertMerchantAliasRule(
                                     keywordRaw = tx.merchant,
