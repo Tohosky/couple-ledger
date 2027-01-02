@@ -24,8 +24,8 @@ android {
         applicationId = "com.coupleledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "3.7.7"
+        versionCode = 38
+        versionName = "3.7.8"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://fjuwzceabljxpchbftdu.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AAu_2ZQwICzP1LWqn_ivag_2KxQAISD\"")
@@ -33,7 +33,7 @@ android {
         buildConfigField(
             "String",
             "RELEASE_NOTES",
-            "\"• [재시작 현재월 고정] 다른 월을 보다 종료·재시작해도 항상 현재 월(KST)로 열리며 '이번 달' 빠른 이동 버튼 추가\\n• [공동생활비 실제지출 기본] 홈 공동생활비 도넛은 기본 실제지출만 표시(미납 고정예정 별도 안내 및 합산 토글)하고 미분류 누락 수정\\n• [정기거래 자동연결] 반복 후보·거래 수정창·길게누르기에서 정기거래 등록 시 해당 월 지출내역 자동 연결 및 완료 로그 반영\\n• [전월 대비 소비 분석] 동기간(1~D일)/월 전체 토글과 카테고리·용돈 증감 분석 카드 추가\\n• [오류 일괄 수정] 구독·정기결제 문자/흰봉투 이벤트 차단 강화, 2027 연도전환 ISA 누적납입 유지, 배우자 간 고정지출 교차매칭 방지, 반복후보 당일중복 오탐 제거\""
+            "\"• [자유잔액 완료 고정지출만 반영] 홈 자유잔액·막대그래프에서 예정 미납 고정지출을 제외하고 실제 출금/완료분만 차감(미납 예정액 별도 안내)\\n• [연도 전환·데이터 보존] 웹 2027년 연금/IRP 수정 시 2026 납입액 덮어쓰기 방지, NULL 납입연도 오판 수정, 5,000건 페이지네이션\\n• [중복·오탐 방지] 투자 알림 더블탭 방지 및 매도 미선택·이종통화 보완, 페이결제 가맹점(현대/롯데/하나/삼성/우리) 오차단 수정, 원화 달러ETF 통화 오판 및 취소수수료 오판 수정\\n• [정합성·안정성 강화] 삭제 고정지출 거래 증발 방지, 연결 고정지출 체크 해제 안내, 용돈카드 수동완료 반영, 환불 막대 클램프, MoM 날짜·음수 비율 수정, 반복후보 1일 간격 제외, NaN/Infinity 방어, refreshData 레이스 및 업데이터 검증 강화\""
         )
     }
 

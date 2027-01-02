@@ -49,6 +49,7 @@ fun HoldingEditDialog(
     val isEdit = initial != null
     val otherRole = LedgerConstants.otherRole(activeRole)
     val editableAccounts = accounts.filter { it.owner != otherRole && LedgerConstants.isInvestAccount(it.accountType) }
+    var busyIds by remember(items.map { it.id }) { mutableStateOf(setOf<String>()) }
     val accChoices = if (isEdit && accounts.firstOrNull { it.id == initial!!.accountId }?.owner == otherRole) {
         accounts.filter { it.id == initial!!.accountId }
     } else editableAccounts
@@ -85,11 +86,12 @@ fun HoldingEditDialog(
 
     val accLabels = accChoices.map { "${it.name} (${LedgerConstants.displayOwner(it.owner)})" }
     val curAccLabel = accChoices.firstOrNull { it.id == accountId }?.let { "${it.name} (${LedgerConstants.displayOwner(it.owner)})" } ?: accLabels.firstOrNull().orEmpty()
-    val qty = qtyStr.replace(",", "").toDoubleOrNull() ?: 0.0
-    val avg = avgStr.replace(",", "").toDoubleOrNull() ?: 0.0
+    val qty = qtyStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val avg = avgStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
     val currency = if (market == "US") "USD" else if (market == "CRYPTO") cryptoCurrency else "KRW"
-    val evalNative = qty * (if (lastPrice > 0.0) lastPrice else avg)
-    val evalKrw = (evalNative * (if (currency == "USD") usdKrwRate else 1.0)).roundToLong()
+    val evalNativeRaw = qty * (if (lastPrice > 0.0 && lastPrice.isFinite()) lastPrice else avg)
+    val evalKrwRaw = evalNativeRaw * (if (currency == "USD") usdKrwRate else 1.0)
+    val evalKrw = if (evalKrwRaw.isFinite()) evalKrwRaw.roundToLong() else 0L
     val normalizedTicker = LedgerConstants.normalizeTicker(ticker)
     val krTickerInvalid = market == "KR" && normalizedTicker.isNotEmpty() && !LedgerConstants.isValidKrTicker(normalizedTicker)
 
@@ -305,7 +307,7 @@ fun HoldingEditDialog(
                                         id = initial?.id ?: "", accountId = accountId, ticker = normalizedTicker,
                                         market = market, name = name.trim().ifBlank { normalizedTicker },
                                         currency = currency, quantity = qty, avgPrice = avg,
-                                        targetWeight = targetWeightStr.replace(",", "").toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0,
+                                        targetWeight = targetWeightStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 0.0,
                                         lastPrice = lastPrice, prevClose = prevClose, aliases = aliases.trim()
                                     ),
                                     !isEdit
@@ -465,6 +467,7 @@ fun DividendEditDialog(
 ) {
     val otherRole = LedgerConstants.otherRole(activeRole)
     val editableAccounts = accounts.filter { it.owner != otherRole && LedgerConstants.isInvestAccount(it.accountType) }
+    var busyIds by remember(items.map { it.id }) { mutableStateOf(setOf<String>()) }
     var accountId by remember { mutableStateOf(defaultAccountId.ifBlank { editableAccounts.firstOrNull()?.id.orEmpty() }) }
     val accHoldings = holdings.filter { it.accountId == accountId }
     var holdingId by remember { mutableStateOf("") }
@@ -549,6 +552,7 @@ fun InvNotifReviewDialog(
 ) {
     val otherRole = LedgerConstants.otherRole(activeRole)
     val editableAccounts = accounts.filter { it.owner != otherRole && LedgerConstants.isInvestAccount(it.accountType) }
+    var busyIds by remember(items.map { it.id }) { mutableStateOf(setOf<String>()) }
     SafeModalDialog(onDismissRequest = onDismiss, horizontalPadding = 14.dp, verticalPadding = 14.dp, maxHeightDp = 640.dp) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -630,24 +634,38 @@ fun InvNotifReviewDialog(
                                             OutlinedTextField(value = priceStr, onValueChange = { priceStr = it }, label = { Text("단가 (${n.currency})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                                         }
                                     }
+                                    val isBusy = busyIds.contains(n.id)
+                                    val parsedQty = qtyStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                                    val parsedPrice = priceStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                                    val parsedAmt = amtStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                                    val inputValid = if (n.eventType == "분배금") parsedAmt != null else (parsedQty != null && parsedPrice != null)
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(onClick = { onIgnore(n.id) }, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) { Text("무시", color = AppColors.Sub) }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (isBusy) return@OutlinedButton
+                                                busyIds = busyIds + n.id
+                                                onIgnore(n.id)
+                                            },
+                                            enabled = !isBusy,
+                                            shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)
+                                        ) { Text("무시", color = AppColors.Sub) }
                                         Button(
                                             onClick = {
-                                                if (accId.isBlank() || newKrTickerInvalid) return@Button
+                                                if (isBusy || accId.isBlank() || newKrTickerInvalid || !inputValid) return@Button
+                                                busyIds = busyIds + n.id
                                                 onApply(
                                                     n,
                                                     accId,
                                                     holdId.ifBlank { null },
-                                                    qtyStr.replace(",", "").toDoubleOrNull() ?: n.quantity,
-                                                    priceStr.replace(",", "").toDoubleOrNull() ?: n.unitPrice,
-                                                    amtStr.replace(",", "").toDoubleOrNull() ?: n.amountNative,
+                                                    parsedQty ?: n.quantity,
+                                                    parsedPrice ?: n.unitPrice,
+                                                    parsedAmt ?: n.amountNative,
                                                     if (n.eventType == "매수" && holdId.isBlank()) normCustomTk else null
                                                 )
                                             },
-                                            enabled = accId.isNotBlank() && !newKrTickerInvalid, shape = RoundedCornerShape(10.dp),
+                                            enabled = !isBusy && accId.isNotBlank() && !newKrTickerInvalid && inputValid, shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = AppColors.Blue), modifier = Modifier.weight(1f)
-                                        ) { Text("반영", fontWeight = FontWeight.Bold) }
+                                        ) { Text(if (isBusy) "처리중" else "반영", fontWeight = FontWeight.Bold) }
                                     }
                                 }
                             }
@@ -659,6 +677,6 @@ fun InvNotifReviewDialog(
 }
 
 private fun stripTrailingZeros(v: Double): String {
-    if (v == 0.0) return "0"
+    if (!v.isFinite() || v == 0.0) return "0"
     return java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
 }

@@ -58,13 +58,18 @@ private fun computeCashFlow(d: DashboardState): CashFlowSummary {
     val txs = d.monthTx
     val totalInc = txs.filter { it.txType == "수입" }.sumOf { it.amount }
     val paidIds = d.fixedLogs.map { it.fixedId }.toSet()
-    val linkedByFixed = txs.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() }.groupBy { it.linkedFixedId }
+    val activeFixedIds = d.fixedExpenses
+        .filterNot { Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(it.name) }
+        .map { it.id }
+        .toSet()
+    val linkedByFixed = txs.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() && activeFixedIds.contains(it.linkedFixedId) }
+        .groupBy { it.linkedFixedId }
 
     var totalFixedEffective = 0L
     var totalFixedPaid = 0L
     var fixedDoneCount = 0
     for (f in d.fixedExpenses) {
-        if (Regex("^\\[(수입|이체)\\]").containsMatchIn(f.name)) continue
+        if (Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(f.name)) continue
         val linkedTxs = linkedByFixed[f.id].orEmpty()
         if (linkedTxs.isNotEmpty()) {
             val actualAmt = linkedTxs.sumOf { it.amount }
@@ -81,11 +86,14 @@ private fun computeCashFlow(d: DashboardState): CashFlowSummary {
     }
 
     val totalSaving = txs.filter { it.txType == "저축" }.sumOf { it.amount }
-    // Linked transactions are excluded from living/allowance variable totals so fixed costs are NEVER double counted in freeBalance!
-    val jointVar = txs.filter { it.txType == "지출" && it.budgetType == "공동" && it.linkedFixedId.isEmpty() }.sumOf { it.amount }
-    val husbSpent = txs.filter { it.txType == "지출" && it.budgetType == "남편용돈" && it.linkedFixedId.isEmpty() }.sumOf { it.amount }
-    val wifeSpent = txs.filter { it.txType == "지출" && it.budgetType == "아내용돈" && it.linkedFixedId.isEmpty() }.sumOf { it.amount }
-    val free = totalInc - totalFixedEffective - jointVar - husbSpent - wifeSpent - totalSaving
+    // Active linked transactions are excluded from variable totals to avoid double counting;
+    // orphaned linkedFixedId rows (deleted or non-expense fixed items) stay in variable totals so money never vanishes!
+    val isVarTx: (TxItem) -> Boolean = { it.txType == "지출" && (it.linkedFixedId.isEmpty() || !activeFixedIds.contains(it.linkedFixedId)) }
+    val jointVar = txs.filter { isVarTx(it) && it.budgetType == "공동" }.sumOf { it.amount }
+    val husbSpent = txs.filter { isVarTx(it) && it.budgetType == "남편용돈" }.sumOf { it.amount }
+    val wifeSpent = txs.filter { isVarTx(it) && it.budgetType == "아내용돈" }.sumOf { it.amount }
+    // Deduct only actually paid fixed expenses (linked transactions or completed logs), excluding upcoming unpaid items.
+    val free = totalInc - totalFixedPaid - jointVar - husbSpent - wifeSpent - totalSaving
     val rate = if (totalInc > 0L) String.format("%.1f", (totalSaving * 100.0) / totalInc) else "0.0"
     return CashFlowSummary(totalInc, totalFixedEffective, totalFixedPaid, fixedDoneCount, totalSaving, jointVar, husbSpent, wifeSpent, free, rate)
 }
@@ -303,11 +311,14 @@ fun HomeTab(
                 )
                 Spacer(Modifier.height(14.dp))
 
-                // Stacked Cash Flow Bar
-                val baseDenom = maxOf(cf.totalIncome, cf.totalFixedAll + cf.jointVarSpent + cf.husbSpent + cf.wifeSpent + cf.totalSaving, 1L)
-                val fWeight = (cf.totalFixedAll.toFloat() / baseDenom).coerceIn(0f, 1f)
-                val lWeight = ((cf.jointVarSpent + cf.husbSpent + cf.wifeSpent).toFloat() / baseDenom).coerceIn(0f, 1f)
-                val sWeight = (cf.totalSaving.toFloat() / baseDenom).coerceIn(0f, 1f)
+                // Stacked Cash Flow Bar (clamp positive segments so refunds never overflow bar width)
+                val barFixed = cf.totalFixedPaid.coerceAtLeast(0L)
+                val barLiving = (cf.jointVarSpent + cf.husbSpent + cf.wifeSpent).coerceAtLeast(0L)
+                val barSaving = cf.totalSaving.coerceAtLeast(0L)
+                val baseDenom = maxOf(cf.totalIncome, barFixed + barLiving + barSaving, 1L)
+                val fWeight = (barFixed.toFloat() / baseDenom).coerceIn(0f, 1f)
+                val lWeight = (barLiving.toFloat() / baseDenom).coerceIn(0f, 1f)
+                val sWeight = (barSaving.toFloat() / baseDenom).coerceIn(0f, 1f)
                 val remWeight = (1f - fWeight - lWeight - sWeight).coerceAtLeast(0f)
                 Row(
                     modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xFFEEF1F5))
@@ -324,7 +335,7 @@ fun HomeTab(
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     FlowMetric("수입(급여)", "+${Fmt.short(cf.totalIncome)}", AppColors.Green, Modifier.weight(1f))
-                    FlowMetric("● 고정지출(예정포함)", "-${Fmt.short(cf.totalFixedAll)}", AppColors.Text, Modifier.weight(1f), Color(0xFFF59E0B))
+                    FlowMetric("● 고정지출(완료)", "-${Fmt.short(cf.totalFixedPaid)}", AppColors.Text, Modifier.weight(1f), Color(0xFFF59E0B))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -332,7 +343,18 @@ fun HomeTab(
                     FlowMetric("● 저축이체", "-${Fmt.short(cf.totalSaving)}", AppColors.Blue, Modifier.weight(1f), AppColors.Blue)
                 }
 
-                Spacer(Modifier.height(14.dp))
+                val unpaidFixedAll = (cf.totalFixedAll - cf.totalFixedPaid).coerceAtLeast(0L)
+                if (unpaidFixedAll > 0L) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "미납 고정지출 예정 ${Fmt.won(unpaidFixedAll)} 별도 (완료분만 차감됨)",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.Muted
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -351,10 +373,20 @@ fun HomeTab(
             }
         }
 
-        // 2. Husband & Wife Allowances (card shows ALL spending including fixed subscriptions for full view)
+        // 2. Husband & Wife Allowances (include linked AND manually-checked fixed subscriptions so totals match freeBalance & MoM)
         item {
-            val hcAll = txs.filter { it.txType == "지출" && it.budgetType == "남편용돈" }.sumOf { it.amount }
-            val jhAll = txs.filter { it.txType == "지출" && it.budgetType == "아내용돈" }.sumOf { it.amount }
+            val allowPaidIds = d.fixedLogs.map { it.fixedId }.toSet()
+            val allowLinkedIds = txs.filter { it.txType == "지출" && it.linkedFixedId.isNotEmpty() }.map { it.linkedFixedId }.toSet()
+            val hcManualFixed = d.fixedExpenses.filter {
+                it.budgetType == "남편용돈" && !Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(it.name) &&
+                    allowPaidIds.contains(it.id) && !allowLinkedIds.contains(it.id)
+            }.sumOf { it.amount }
+            val jhManualFixed = d.fixedExpenses.filter {
+                it.budgetType == "아내용돈" && !Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(it.name) &&
+                    allowPaidIds.contains(it.id) && !allowLinkedIds.contains(it.id)
+            }.sumOf { it.amount }
+            val hcAll = txs.filter { it.txType == "지출" && it.budgetType == "남편용돈" }.sumOf { it.amount } + hcManualFixed
+            val jhAll = txs.filter { it.txType == "지출" && it.budgetType == "아내용돈" }.sumOf { it.amount } + jhManualFixed
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AllowanceCard("희찬 용돈", husbBudget, hcAll, AppColors.Purple, Modifier.weight(1f)) { onAllowanceClick("남편용돈") }
                 AllowanceCard("지혜 용돈", wifeBudget, jhAll, AppColors.Pink, Modifier.weight(1f)) { onAllowanceClick("아내용돈") }
@@ -543,7 +575,7 @@ fun HomeTab(
                 } else tx.category
             }
             fun dayOfTx(tx: TxItem): Int = tx.dateStr.split("-").getOrNull(2)?.toIntOrNull() ?: 1
-            fun sumBuckets(txList: List<TxItem>, logs: List<FixedExpenseLog>, maxDay: Int): Map<String, Long> {
+            fun sumBuckets(txList: List<TxItem>, logs: List<FixedExpenseLog>, expectedMonthVal: Int, maxDay: Int): Map<String, Long> {
                 val map = mutableMapOf<String, Long>()
                 val linkedFids = mutableSetOf<String>()
                 for (t in txList) {
@@ -556,9 +588,13 @@ fun HomeTab(
                 val paidIds = logs.map { it.fixedId }.toSet()
                 val logMap = logs.associateBy { it.fixedId }
                 for (fx in d.fixedExpenses) {
-                    if (Regex("^\\[(수입|이체)\\]").containsMatchIn(fx.name)) continue
+                    if (Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(fx.name)) continue
                     if (!paidIds.contains(fx.id) || linkedFids.contains(fx.id)) continue
-                    val logDay = logMap[fx.id]?.paidAtLabel?.substringAfter("/")?.toIntOrNull() ?: 31
+                    val rawLabel = logMap[fx.id]?.paidAtLabel.orEmpty()
+                    val logMonthVal = rawLabel.substringBefore("/").toIntOrNull()
+                    val logDay = if (logMonthVal == null || logMonthVal == expectedMonthVal) {
+                        rawLabel.substringAfter("/").toIntOrNull() ?: 31
+                    } else 31
                     val effDay = if (fx.payDay in 1..31) fx.payDay else logDay
                     if (effDay > maxDay) continue
                     val b = when (fx.budgetType) {
@@ -572,8 +608,8 @@ fun HomeTab(
             }
 
             val effCutoff = if (samePeriod) cutoffDay else 31
-            val curMap = sumBuckets(txs, d.fixedLogs, effCutoff)
-            val prevMap = sumBuckets(d.prevMonthTx, d.prevFixedLogs, effCutoff)
+            val curMap = sumBuckets(txs, d.fixedLogs, selYmObj.monthValue, effCutoff)
+            val prevMap = sumBuckets(d.prevMonthTx, d.prevFixedLogs, prevYmObj.monthValue, effCutoff)
             val curTotal = curMap.values.sum()
             val prevTotal = prevMap.values.sum()
             val totalDiff = curTotal - prevTotal
@@ -598,7 +634,12 @@ fun HomeTab(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
                         Text("전월 대비 소비 분석", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${prevYmObj.monthValue}월 vs ${selYmObj.monthValue}월 · 실제 지출 기준", fontSize = 11.5.sp, color = AppColors.Muted)
+                        val momRangeLbl = if (prevYmObj.year != selYmObj.year) {
+                            "${prevYmObj.year}년 ${prevYmObj.monthValue}월 vs ${selYmObj.year}년 ${selYmObj.monthValue}월"
+                        } else {
+                            "${prevYmObj.monthValue}월 vs ${selYmObj.monthValue}월"
+                        }
+                        Text("$momRangeLbl · 실제 지출 기준", fontSize = 11.5.sp, color = AppColors.Muted)
                     }
                     Surface(color = AppColors.Bg, shape = RoundedCornerShape(999.dp)) {
                         Row(modifier = Modifier.padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1331,8 +1372,10 @@ fun InvestTab(
     val totalPenRem = ((9_000_000L - penHActual).coerceAtLeast(0L)) + ((9_000_000L - penWActual).coerceAtLeast(0L))
     val totalIsaRem = ((isaHCap - isaHActual).coerceAtLeast(0L)) + ((isaWCap - isaWActual).coerceAtLeast(0L))
 
-    val hasFree = cf.freeBalance > 0L
-    val monthlyBudgetForPlan = if (hasFree) cf.freeBalance else 1_000_000L
+    // Use full-month surplus (deducting unpaid planned fixed expenses too) for long-term investment planning
+    val plannedFree = cf.totalIncome - cf.totalFixedAll - cf.jointVarSpent - cf.husbSpent - cf.wifeSpent - cf.totalSaving
+    val hasFree = plannedFree > 0L
+    val monthlyBudgetForPlan = if (hasFree) plannedFree else 1_000_000L
     val currentTotalVal = d.savings.sumOf { LedgerConstants.effectiveAccountValue(it, d.holdings, d.usdKrwRate) }
     val taxCreditBase = minOf(monthlyBudgetForPlan * 12, totalPenRem)
 
@@ -2052,7 +2095,7 @@ fun InvestTab(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "기준: ${if (hasFree) "자유잔액 ${Fmt.short(monthlyBudgetForPlan)}/월" else "예시 월 100만"} · 현재 자산 ${Fmt.short(currentTotalVal)}",
+                    "기준: ${if (hasFree) "여유자금 ${Fmt.short(monthlyBudgetForPlan)}/월 (미납 고정반영)" else "예시 월 100만"} · 현재 자산 ${Fmt.short(currentTotalVal)}",
                     fontSize = 11.5.sp, color = AppColors.Sub
                 )
                 Spacer(Modifier.height(10.dp))

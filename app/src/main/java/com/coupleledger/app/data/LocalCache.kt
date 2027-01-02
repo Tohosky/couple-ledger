@@ -98,11 +98,13 @@ class LocalCache(context: Context) {
                 .remove("access_token")
                 .remove("refresh_token")
         } else {
-            // Safe fallback only if OEM Keystore fails
+            // Safe fallback only if OEM Keystore fails; remove any stale encrypted tokens
             ed.putString("access_token", s.accessToken)
                 .putString("refresh_token", s.refreshToken)
+                .remove("enc_access_token")
+                .remove("enc_refresh_token")
         }
-        ed.apply()
+        ed.commit()
     }
 
     fun getLastSeenVersionCode(): Int = prefs.getInt("last_seen_version_code", 0)
@@ -163,6 +165,15 @@ class LocalCache(context: Context) {
         isProxy: Boolean,
         nowMs: Long
     ): Boolean {
+        // For cross-app pay<->card pairs (isProxy != prevWasProxy), do NOT short-circuit locally:
+        // let SupabaseClient's remote dedup perform bidirectional merge (real merchant + real card)!
+        val amtKey = "dedup_ok_amt_${user}_${amount}_${txType}"
+        val prevAmtTs = prefs.getLong(amtKey, 0L)
+        val prevWasProxy = if (prevAmtTs > 0L) prefs.getBoolean("${amtKey}_proxy", isProxy) else isProxy
+        val prevRecentAmt = prevAmtTs > 0L && (nowMs - prevAmtTs) in 0..600_000L
+        if (prevRecentAmt && isProxy != prevWasProxy) {
+            return false
+        }
         if (approvalStamp.isNotBlank()) {
             val stampKey = "dedup_ok_stamp_${user}_${amount}_${txType}_${approvalStamp}"
             val prevStamp = prefs.getLong(stampKey, 0L)
@@ -170,14 +181,12 @@ class LocalCache(context: Context) {
                 return true
             }
         }
-        val mPart = merchantKey.ifBlank { "_empty_" }
-        val exactKey = "dedup_ok_ex_${user}_${amount}_${txType}_$mPart"
+        if (merchantKey.isBlank()) return false
+        val exactKey = "dedup_ok_ex_${user}_${amount}_${txType}_$merchantKey"
         val prevExact = prefs.getLong(exactKey, 0L)
         if (prevExact > 0L && (nowMs - prevExact) in 0..90_000L) {
             return true
         }
-        // For cross-app pay<->card pairs (isProxy != prevWasProxy), do NOT short-circuit locally:
-        // let SupabaseClient's remote dedup perform bidirectional merge (real merchant + real card)!
         return false
     }
 
@@ -403,7 +412,7 @@ class LocalCache(context: Context) {
                     maturityDate = o.optString("mat", ""),
                     currentValue = o.getLong("cv"),
                     priorYearDeposit = o.optLong("pyd", 0L),
-                    priorDepositYear = o.optInt("pydy", java.time.LocalDate.now(kstZone).year),
+                    priorDepositYear = if (o.has("pydy") && !o.isNull("pydy")) o.optInt("pydy", 0) else 0,
                     cashBalance = o.optLong("cb", 0L),
                     cashBalanceUsd = o.optDouble("cbu", 0.0),
                     brokerage = o.optString("brk", ""),

@@ -151,7 +151,7 @@ fun SimulatorLineChart(
             val w = size.width
             val h = size.height
             fun pts(vals: List<Long>): List<Offset> = vals.mapIndexed { idx, v ->
-                val x = (idx / 3f) * w
+                val x = if (vals.size <= 1) 0f else (idx.toFloat() / (vals.size - 1)) * w
                 val y = h - (v.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f) * h
                 Offset(x, y)
             }
@@ -164,6 +164,7 @@ fun SimulatorLineChart(
 
             val bPts = pts(baseTotals)
             val sPts = pts(simTotals)
+            if (bPts.isEmpty() || sPts.isEmpty()) return@Canvas
 
             val fillPath = Path().apply {
                 moveTo(sPts.first().x, h)

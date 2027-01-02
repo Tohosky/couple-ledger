@@ -58,22 +58,32 @@ object AppUpdater {
     }
 
     private fun isNewer(remote: UpdateInfo): Boolean {
-        if (remote.versionCode > 0 && remote.versionCode > BuildConfig.VERSION_CODE) {
-            return true
+        if (remote.versionCode > 0) {
+            return remote.versionCode > BuildConfig.VERSION_CODE
         }
         return compareSemver(remote.versionName, BuildConfig.VERSION_NAME) > 0
     }
 
     private fun compareSemver(a: String, b: String): Int {
-        val pa = a.trim().removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
-        val pb = b.trim().removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
+        fun parse(s: String): Pair<List<Int>, Boolean> {
+            val clean = s.trim().removePrefix("v").removePrefix("V").substringBefore("+")
+            val isPre = clean.contains("-")
+            val core = clean.substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 }
+            return core to isPre
+        }
+        val (pa, preA) = parse(a)
+        val (pb, preB) = parse(b)
         val len = maxOf(pa.size, pb.size)
         for (i in 0 until len) {
             val va = pa.getOrElse(i) { 0 }
             val vb = pb.getOrElse(i) { 0 }
             if (va != vb) return va.compareTo(vb)
         }
-        return 0
+        return when {
+            preA == preB -> 0
+            preA -> -1
+            else -> 1
+        }
     }
 
     private fun fetchFromVersionJson(): UpdateInfo? {
@@ -172,52 +182,63 @@ object AppUpdater {
             .get()
             .build()
 
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("다운로드 실패 (HTTP ${resp.code})")
-            }
-            val body = resp.body ?: throw IllegalStateException("빈 응답입니다.")
-            val total = body.contentLength()
-            var downloaded = 0L
-            body.byteStream().use { input ->
-                FileOutputStream(outFile).use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    var lastEmit = 0L
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read == -1) break
-                        output.write(buf, 0, read)
-                        downloaded += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 120L || (total > 0 && downloaded == total)) {
-                            lastEmit = now
-                            withContext(Dispatchers.Main) { onProgress(downloaded, total) }
+        var expectedTotal = -1L
+        try {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("다운로드 실패 (HTTP ${resp.code})")
+                }
+                val body = resp.body ?: throw IllegalStateException("빈 응답입니다.")
+                val total = body.contentLength()
+                expectedTotal = total
+                var downloaded = 0L
+                body.byteStream().use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        var lastEmit = 0L
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read == -1) break
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= 120L || (total > 0 && downloaded == total)) {
+                                lastEmit = now
+                                withContext(Dispatchers.Main) { onProgress(downloaded, total) }
+                            }
                         }
+                        output.flush()
                     }
-                    output.flush()
                 }
             }
-        }
 
-        // Basic APK sanity check: must be > 1MB and start with ZIP/PK magic bytes
-        if (outFile.length() < 1_000_000L) {
-            throw IllegalStateException("다운로드된 APK 파일이 올바르지 않습니다 (${outFile.length()} bytes).")
-        }
-        val magic = ByteArray(2)
-        outFile.inputStream().use { it.read(magic) }
-        if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) {
-            outFile.delete()
-            throw IllegalStateException("APK 파일 형식이 올바르지 않습니다.")
-        }
-        val cleanExpected = expectedSha256.trim().lowercase()
-        if (cleanExpected.length == 64) {
-            val actual = sha256Of(outFile)
-            if (actual != cleanExpected) {
-                outFile.delete()
-                throw IllegalStateException("APK 무결성(SHA-256) 검증에 실패했습니다.")
+            if (expectedTotal > 0L && outFile.length() != expectedTotal) {
+                throw IllegalStateException("APK 다운로드가 불완전합니다 (${outFile.length()} / $expectedTotal bytes).")
             }
+            // Basic APK sanity check: must be > 1MB and start with ZIP/PK magic bytes
+            if (outFile.length() < 1_000_000L) {
+                throw IllegalStateException("다운로드된 APK 파일이 올바르지 않습니다 (${outFile.length()} bytes).")
+            }
+            val magic = ByteArray(2)
+            outFile.inputStream().use { it.read(magic) }
+            if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) {
+                throw IllegalStateException("APK 파일 형식이 올바르지 않습니다.")
+            }
+            val cleanExpected = expectedSha256.trim().lowercase()
+            if (cleanExpected.isNotEmpty()) {
+                if (cleanExpected.length != 64 || !cleanExpected.all { it in '0'..'9' || it in 'a'..'f' }) {
+                    throw IllegalStateException("APK 무결성(SHA-256) 정보 형식이 올바르지 않습니다.")
+                }
+                val actual = sha256Of(outFile)
+                if (actual != cleanExpected) {
+                    throw IllegalStateException("APK 무결성(SHA-256) 검증에 실패했습니다.")
+                }
+            }
+            outFile
+        } catch (t: Throwable) {
+            runCatching { outFile.delete() }
+            throw t
         }
-        outFile
     }
 
     private fun sha256Of(file: File): String {
@@ -234,6 +255,13 @@ object AppUpdater {
     }
 
     fun installApk(context: Context, apkFile: File) {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            throw IllegalStateException("설치할 APK 파일을 찾을 수 없습니다.")
+        }
+        if (!canInstallPackages(context)) {
+            openInstallPermissionSettings(context)
+            throw IllegalStateException("알 수 없는 앱 설치 권한을 허용한 뒤 다시 시도해 주세요.")
+        }
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",

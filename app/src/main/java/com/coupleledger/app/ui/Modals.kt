@@ -574,13 +574,13 @@ fun TxEditDialog(
     val defaultBank = bankNames.firstOrNull() ?: "신한은행"
     val defaultSpend = spendNames.firstOrNull() ?: "현금"
 
-    var txType by remember { mutableStateOf(initial?.txType ?: "지출") }
-    var budgetType by remember { mutableStateOf(initial?.budgetType ?: "공동") }
-    var dateStr by remember { mutableStateOf(initial?.dateStr ?: LocalDate.now().toString()) }
-    var merchant by remember { mutableStateOf(initial?.merchant ?: "") }
-    var amountStr by remember { mutableStateOf(initial?.amount?.takeIf { it != 0L }?.toString() ?: "") }
-    var method by remember { mutableStateOf(initial?.paymentMethod?.takeIf { it.isNotBlank() } ?: defaultSpend) }
-    var category by remember {
+    var txType by remember(initial?.id) { mutableStateOf(initial?.txType ?: "지출") }
+    var budgetType by remember(initial?.id) { mutableStateOf(initial?.budgetType ?: "공동") }
+    var dateStr by remember(initial?.id) { mutableStateOf(initial?.dateStr ?: java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString()) }
+    var merchant by remember(initial?.id) { mutableStateOf(initial?.merchant ?: "") }
+    var amountStr by remember(initial?.id) { mutableStateOf(initial?.amount?.takeIf { it != 0L }?.toString() ?: "") }
+    var method by remember(initial?.id) { mutableStateOf(initial?.paymentMethod?.takeIf { it.isNotBlank() } ?: defaultSpend) }
+    var category by remember(initial?.id) {
         mutableStateOf(
             when {
                 initial == null -> "장보기·생필품"
@@ -589,16 +589,16 @@ fun TxEditDialog(
             }
         )
     }
-    var confirmStatus by remember { mutableStateOf("완료") }
-    var memo by remember { mutableStateOf(initial?.memo ?: "") }
-    var linkedFixedId by remember { mutableStateOf(initial?.linkedFixedId ?: "") }
-    var linkedSavingsId by remember { mutableStateOf(initial?.linkedSavingsId ?: "") }
-    var rememberAlias by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf("") }
-    var showAddCat by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showExcludeDialog by remember { mutableStateOf(false) }
-    var excludeKwInput by remember { mutableStateOf(initial?.merchant?.trim().orEmpty().ifEmpty { initial?.paymentMethod.orEmpty() }) }
+    var confirmStatus by remember(initial?.id) { mutableStateOf("완료") }
+    var memo by remember(initial?.id) { mutableStateOf(initial?.memo ?: "") }
+    var linkedFixedId by remember(initial?.id) { mutableStateOf(initial?.linkedFixedId ?: "") }
+    var linkedSavingsId by remember(initial?.id) { mutableStateOf(initial?.linkedSavingsId ?: "") }
+    var rememberAlias by remember(initial?.id) { mutableStateOf(false) }
+    var errorMsg by remember(initial?.id) { mutableStateOf("") }
+    var showAddCat by remember(initial?.id) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(initial?.id) { mutableStateOf(false) }
+    var showExcludeDialog by remember(initial?.id) { mutableStateOf(false) }
+    var excludeKwInput by remember(initial?.id) { mutableStateOf(initial?.merchant?.trim().orEmpty().ifEmpty { initial?.paymentMethod.orEmpty() }) }
 
     val incomeCats = remember(customCategories) { LedgerConstants.incomeCategoriesWithCustom(customCategories) }
     val spendCats = remember(customCategories) {

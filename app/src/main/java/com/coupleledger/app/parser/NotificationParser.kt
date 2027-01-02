@@ -32,7 +32,7 @@ object NotificationParser {
     )
     private val MSG_PKG_REGEX = Regex(".*(messaging|kakao\\.talk).*", RegexOption.IGNORE_CASE)
     private val MSG_KEYWORD_REGEX = Regex("(?s).*(승인|결제|출금|입금|취소|이체|카드).*")
-    private val PAY_DUP_CARD_REGEX = Regex("(?s).*(신한|국민|KB|현대|삼성|롯데|우리|하나|BC|농협|체크카드|신용카드).*")
+    private val PAY_DUP_CARD_REGEX = Regex("(?s).*(?:(?:신한|국민|KB|현대|삼성|롯데|우리|하나|BC|농협)\\s*(?:카드|체크|신용)|체크카드|신용카드).*")
 
     private val NOISE_KEYWORDS = listOf(
         "이벤트", "쿠폰", "청구서", "결제예정", "결제 예정", "인증번호",
@@ -314,7 +314,8 @@ object NotificationParser {
         }
 
         val accountHint = Regex("계좌(?:번호)?\\s*[:：]?\\s*([\\d*\\-]{4,20})").find(full)?.groupValues?.get(1)?.trim().orEmpty()
-        val isUsd = Regex("(USD|달러|\\$\\s*\\d)", RegexOption.IGNORE_CASE).containsMatchIn(full)
+        val isUsd = Regex("(?:\\bUSD\\s*[\\d,]|\\$\\s*[\\d,]|세후(?:금액|배당)?\\s*[:：]?\\s*(?:USD|\\$)|(?:체결단가|체결가격|단가)\\s*[:：]?\\s*(?:USD|\\$))", RegexOption.IGNORE_CASE).containsMatchIn(full)
+            || (!Regex("[\\d,]+\\s*원").containsMatchIn(full) && Regex("\\bUSD\\b", RegexOption.IGNORE_CASE).containsMatchIn(full))
         val currency = if (isUsd) "USD" else "KRW"
 
         // Ticker / stock / coin name extraction (e.g. "종목명 : ISHARES 20+Y TREASURY BOND (TLT)", "(0091C0)", "비트코인(BTC)")
@@ -575,12 +576,12 @@ object NotificationParser {
         }
     }
 
-    fun isMerchantSimilar(m1: String, m2: String): Boolean {
+    fun isMerchantSimilar(m1: String, m2: String, strictExact: Boolean = false): Boolean {
         val k1 = normalizeMerchantKey(m1)
         val k2 = normalizeMerchantKey(m2)
         if (k1.isEmpty() || k2.isEmpty()) return false
         if (k1 == k2) return true
-        if (k1.length >= 2 && k2.length >= 2 && (k1.contains(k2) || k2.contains(k1))) return true
+        if (!strictExact && k1.length >= 2 && k2.length >= 2 && (k1.contains(k2) || k2.contains(k1))) return true
         return false
     }
 
@@ -614,7 +615,7 @@ object NotificationParser {
         var amount = extractAmount(cleaned)
         if (amount <= 0L) return ParsedTx(ok = false, reason = "NO_AMOUNT")
 
-        val isCancel = Regex("(승인\\s*취소|결제\\s*취소|매입\\s*취소|부분\\s*취소|출금\\s*취소|환불|(?<!주문\\s?)취소(?!\\s*(?:안내|예정|요청|접수)))").containsMatchIn(cleaned)
+        val isCancel = Regex("(승인\\s*취소|결제\\s*취소|매입\\s*취소|부분\\s*취소|출금\\s*취소|환불|(?<!주문\\s?)취소(?!\\s*(?:수수료|위약금|안내|예정|요청|접수)))").containsMatchIn(cleaned)
         val internalTransfer = !isCancel && isInternalTransfer(sTitle, sBody)
         val bankWithdrawal = !internalTransfer && isBankWithdrawalText(cleaned, isCancel)
         val txType = when {

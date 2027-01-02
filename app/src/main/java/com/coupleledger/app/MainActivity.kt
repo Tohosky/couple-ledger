@@ -194,13 +194,16 @@ private fun CoupleLedgerRoot(
     }
 
     var lastQuoteSyncMs by remember { mutableLongStateOf(0L) }
+    var refreshSeq by remember { mutableStateOf(0) }
 
     fun refreshData(month: String = selectedMonth) {
         if (session == null) return
+        val mySeq = ++refreshSeq
         refreshing = true
         scope.launch {
             try {
                 val res = client.fetchDashboard(month).copy(benchmarks = benchmarks)
+                if (mySeq != refreshSeq || session == null) return@launch
                 dash = res
                 selectedMonth = res.selectedMonth
                 val nowMs = System.currentTimeMillis()
@@ -208,7 +211,7 @@ private fun CoupleLedgerRoot(
                     lastBenchSyncMs = nowMs
                     scope.launch {
                         val bm = client.fetchBenchmarks(force = false)
-                        if (bm != null) {
+                        if (bm != null && session != null) {
                             benchmarks = bm
                             dash = dash?.copy(benchmarks = bm)
                         }
@@ -220,12 +223,16 @@ private fun CoupleLedgerRoot(
                     scope.launch {
                         runCatching {
                             client.refreshPortfolioQuotes(res.holdings, res.savings, res.dividends, force = false)
-                            dash = client.fetchDashboard(selectedMonth).copy(benchmarks = benchmarks)
+                            if (mySeq == refreshSeq && session != null) {
+                                val updated = client.fetchDashboard(selectedMonth).copy(benchmarks = benchmarks)
+                                if (mySeq == refreshSeq && session != null) dash = updated
+                            }
                         }
                         quotesRefreshing = false
                     }
                 }
             } catch (e: Exception) {
+                if (mySeq != refreshSeq) return@launch
                 if (e.message?.contains("UNAUTHORIZED") == true) {
                     cache.clearAll()
                     session = null
@@ -235,7 +242,7 @@ private fun CoupleLedgerRoot(
                     toast(e.message ?: "데이터 불러오기 실패")
                 }
             } finally {
-                refreshing = false
+                if (mySeq == refreshSeq) refreshing = false
             }
         }
     }
@@ -553,23 +560,34 @@ private fun CoupleLedgerRoot(
                             }
                         },
                         onIgnoreRecurring = { key ->
-                            dash = curDash.copy(recurringCandidates = curDash.recurringCandidates.filterNot { it.merchantKey == key })
+                            val latest = dash ?: curDash
+                            dash = latest.copy(recurringCandidates = latest.recurringCandidates.filterNot { it.merchantKey == key })
                             scope.launch { runCatching { client.ignoreRecurringCandidate(key) } }
                         }
                     )
                     "fixed" -> FixedTab(
                         d = curDash,
                         onToggleFixed = { f, nextPaid ->
-                            val nextLogs = if (nextPaid) {
-                                curDash.fixedLogs.filterNot { it.fixedId == f.id } + FixedExpenseLog(f.id, curDash.selectedMonth, "", "수동", "")
+                            val latest = dash ?: curDash
+                            val hasLinkedTx = latest.monthTx.any { it.txType == "지출" && it.linkedFixedId == f.id }
+                            if (!nextPaid && hasLinkedTx) {
+                                toast("연결된 실결제 거래에서 고정지출 연결을 해제해 주세요")
                             } else {
-                                curDash.fixedLogs.filterNot { it.fixedId == f.id }
-                            }
-                            dash = curDash.copy(fixedLogs = nextLogs)
-                            toast(if (nextPaid) "'${f.name}' 완료 체크!" else "'${f.name}' 예정으로 변경")
-                            scope.launch {
-                                runCatching { client.toggleFixedExpenseForMonth(f.id, curDash.selectedMonth, nextPaid) }
-                                refreshData()
+                                val nextLogs = if (nextPaid) {
+                                    latest.fixedLogs.filterNot { it.fixedId == f.id } + FixedExpenseLog(f.id, latest.selectedMonth, "", "수동", "")
+                                } else {
+                                    latest.fixedLogs.filterNot { it.fixedId == f.id }
+                                }
+                                dash = latest.copy(fixedLogs = nextLogs)
+                                scope.launch {
+                                    try {
+                                        client.toggleFixedExpenseForMonth(f.id, latest.selectedMonth, nextPaid)
+                                        toast(if (nextPaid) "'${f.name}' 완료 체크!" else "'${f.name}' 예정으로 변경")
+                                    } catch (e: Exception) {
+                                        toast(e.message ?: "고정지출 상태 변경 실패")
+                                    }
+                                    refreshData()
+                                }
                             }
                         },
                         onAddFixed = { showNewFixed = true },

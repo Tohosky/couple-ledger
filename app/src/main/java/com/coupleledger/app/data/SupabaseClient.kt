@@ -109,7 +109,10 @@ class SupabaseClient(private val cache: LocalCache) {
                 http.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        throw IllegalStateException("UNAUTHORIZED")
+                        if (resp.code == 400 || resp.code == 401 || resp.code == 403) {
+                            throw IllegalStateException("UNAUTHORIZED")
+                        }
+                        throw IllegalStateException("세션 갱신 일시 오류 (${resp.code})")
                     }
                     val j = JSONObject(raw)
                     val role = j.optJSONObject("user")?.optJSONObject("app_metadata")?.optString("couple_role")
@@ -211,7 +214,15 @@ class SupabaseClient(private val cache: LocalCache) {
 
         // Parallel queries to Supabase (200~300ms total!)
         val txDeferred = async(Dispatchers.IO) {
-            getJsonArray("transactions?select=*&order=occurred_at.desc&limit=800", session.accessToken)
+            val combined = JSONArray()
+            val pageSize = 1000
+            for (page in 0 until 5) {
+                val offset = page * pageSize
+                val chunk = getJsonArray("transactions?select=*&order=occurred_at.desc&limit=$pageSize&offset=$offset", session.accessToken)
+                for (i in 0 until chunk.length()) combined.put(chunk.getJSONObject(i))
+                if (chunk.length() < pageSize) break
+            }
+            combined
         }
         val budgetDeferred = async(Dispatchers.IO) {
             getJsonArray("monthly_budgets?select=*&order=id.asc", session.accessToken)
@@ -373,7 +384,7 @@ class SupabaseClient(private val cache: LocalCache) {
         }
         val prevPaidIds = prevFixedLogs.map { it.fixedId }.toSet()
         for (fx in fixed) {
-            if (fx.budgetType == "공동" && !Regex("^\\[(수입|이체)\\]").containsMatchIn(fx.name) &&
+            if (fx.budgetType == "공동" && !Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(fx.name) &&
                 !prevLinkedFixedIds.contains(fx.id) && prevPaidIds.contains(fx.id)
             ) {
                 val cat = fixedCatById[fx.id] ?: "여행·취미·기타"
@@ -419,7 +430,7 @@ class SupabaseClient(private val cache: LocalCache) {
                 maturityDate = if (o.isNull("maturity_date")) "" else o.optString("maturity_date", ""),
                 currentValue = o.getLong("current_value"),
                 priorYearDeposit = o.optLong("prior_year_deposit", 0L),
-                priorDepositYear = o.optInt("prior_deposit_year", java.time.LocalDate.now(kstZone).year),
+                priorDepositYear = if (o.isNull("prior_deposit_year")) 0 else o.optInt("prior_deposit_year", 0),
                 cashBalance = o.optLong("cash_balance", 0L),
                 cashBalanceUsd = o.optDouble("cash_balance_usd", 0.0),
                 brokerage = o.optString("brokerage", ""),
@@ -639,6 +650,7 @@ class SupabaseClient(private val cache: LocalCache) {
         val groups = linkedMapOf<String, Acc>()
         for (t in allTx) {
             if (t.linkedFixedId.isNotEmpty()) continue
+            if (t.amount <= 0L) continue
             val mKey = NotificationParser.normalizeMerchantKey(t.merchant)
             if (mKey.length < 2 || mKey in listOf("미확인가맹점", "수기입력", "미분류")) continue
             if (ignoredKeys.contains(mKey)) continue
@@ -663,7 +675,6 @@ class SupabaseClient(private val cache: LocalCache) {
         return groups.values
             .filter { acc ->
                 if (acc.distinctDates.size < 2 || acc.sumAmt <= 0L) return@filter false
-                if (acc.distinctMonths.size >= 2) return@filter true
                 val daySpan = runCatching {
                     java.time.temporal.ChronoUnit.DAYS.between(
                         java.time.LocalDate.parse(acc.firstDateStr),
@@ -817,7 +828,7 @@ class SupabaseClient(private val cache: LocalCache) {
             if (alreadyDoneIds.contains(id)) continue
 
             val fxName = o.optString("name", "")
-            if (Regex("^\\[(수입|이체)\\]").containsMatchIn(fxName)) continue
+            if (Regex("^\\[(수입|이체|저축)\\]").containsMatchIn(fxName)) continue
             val fxBudget = o.optString("budget_type", "")
             if (spouseAllow.isNotEmpty() && fxBudget == spouseAllow) continue
 
@@ -958,7 +969,21 @@ class SupabaseClient(private val cache: LocalCache) {
         }.getOrNull()
 
         val obj = JSONObject()
-        patch.forEach { (k, v) -> obj.put(k, v) }
+        patch.forEach { (k, v) ->
+            if ((k == "linked_fixed_id" || k == "linked_savings_id") && (v == "" || (v is String && v.isBlank()))) {
+                obj.put(k, JSONObject.NULL)
+            } else {
+                obj.put(k, v)
+            }
+        }
+        if (oldObj != null) {
+            val oldTypeCheck = oldObj.optString("tx_type", "")
+            val newTypeCheck = if (patch.containsKey("tx_type")) patch["tx_type"]?.toString().orEmpty() else oldTypeCheck
+            val oldFixedCheck = if (oldObj.isNull("linked_fixed_id")) "" else oldObj.optString("linked_fixed_id", "")
+            if (newTypeCheck != "지출" && oldFixedCheck.isNotEmpty()) {
+                obj.put("linked_fixed_id", JSONObject.NULL)
+            }
+        }
         patchRest("transactions?id=eq.$encoded", obj, session.accessToken)
 
         if (oldObj != null) {
@@ -1118,6 +1143,11 @@ class SupabaseClient(private val cache: LocalCache) {
     suspend fun deleteFixedExpense(id: String) = withContext(Dispatchers.IO) {
         val session = ensureValidSession()
         val encoded = URLEncoder.encode(id, "UTF-8")
+        // Unlink any transactions pointing to this fixed expense so they never vanish from cashflow totals
+        runCatching {
+            patchRest("transactions?linked_fixed_id=eq.$encoded", JSONObject().apply { put("linked_fixed_id", JSONObject.NULL) }, session.accessToken)
+        }
+        runCatching { deleteRest("fixed_expense_logs?fixed_id=eq.$encoded", session.accessToken) }
         deleteRest("fixed_expenses?id=eq.$encoded", session.accessToken)
     }
 
@@ -1254,11 +1284,11 @@ class SupabaseClient(private val cache: LocalCache) {
             put("account_type", item.accountType)
             put("owner", item.owner)
             put("name", item.name)
-            put("monthly_deposit", item.monthlyDeposit)
-            put("expected_return", item.expectedReturn)
-            put("tax_rate", item.taxRate)
+            put("monthly_deposit", item.monthlyDeposit.coerceAtLeast(0L))
+            put("expected_return", if (item.expectedReturn.isFinite()) item.expectedReturn else 0.0)
+            put("tax_rate", if (item.taxRate.isFinite()) item.taxRate.coerceIn(0.0, 100.0) else 0.0)
             if (item.maturityDate.isBlank()) put("maturity_date", JSONObject.NULL) else put("maturity_date", item.maturityDate)
-            put("current_value", item.currentValue)
+            put("current_value", item.currentValue.coerceAtLeast(0L))
             put("prior_year_deposit", item.priorYearDeposit.coerceAtLeast(0L))
             put("prior_deposit_year", item.priorDepositYear)
             put("cash_balance", item.cashBalance.coerceAtLeast(0L))
@@ -1927,6 +1957,17 @@ class SupabaseClient(private val cache: LocalCache) {
             val nowIso = Instant.now().toString()
             val today = dateFmt.format(Instant.now())
 
+            // Re-check status inside ingestMutex so rapid double-taps can never apply the same notification twice.
+            val encNotifId = URLEncoder.encode(notif.id, "UTF-8")
+            val curNotifArr = getJsonArray("investment_notifications?select=status&id=eq.$encNotifId&limit=1", session.accessToken)
+            if (curNotifArr.length() == 0) {
+                throw IllegalStateException("해당 투자 알림을 찾을 수 없습니다.")
+            }
+            val curStatus = curNotifArr.getJSONObject(0).optString("status", "")
+            if (curStatus == "반영" || curStatus == "무시") {
+                return@withContext
+            }
+
             // Always read fresh holdings in target account from Supabase so rapid back-to-back applies
             // or stale UI state never miss an existing holding or miscalculate weighted averages.
             val encAcc = URLEncoder.encode(accountId, "UTF-8")
@@ -1978,15 +2019,22 @@ class SupabaseClient(private val cache: LocalCache) {
                 if (resolvedHolding != null) {
                     val enc = URLEncoder.encode(resolvedHolding.id, "UTF-8")
                     if (notif.eventType == "매수") {
+                        val safeFx = if (fxRate.isFinite() && fxRate > 0.0) fxRate else 1400.0
+                        val unitPriceInHoldingCur = when {
+                            notif.currency == resolvedHolding.currency -> unitPrice
+                            notif.currency == "USD" && resolvedHolding.currency == "KRW" -> unitPrice * safeFx
+                            notif.currency == "KRW" && resolvedHolding.currency == "USD" -> unitPrice / safeFx
+                            else -> unitPrice
+                        }
                         val newQty = resolvedHolding.quantity + qty
-                        val newAvg = if (newQty > 0.0) {
-                            ((resolvedHolding.quantity * resolvedHolding.avgPrice) + (qty * unitPrice)) / newQty
-                        } else unitPrice
+                        val newAvg = if (newQty > 0.0 && unitPriceInHoldingCur.isFinite()) {
+                            ((resolvedHolding.quantity * resolvedHolding.avgPrice) + (qty * unitPriceInHoldingCur)) / newQty
+                        } else unitPriceInHoldingCur
                         patchRest(
                             "portfolio_holdings?id=eq.$enc",
                             JSONObject().apply {
-                                put("quantity", newQty)
-                                put("avg_price", newAvg)
+                                put("quantity", if (newQty.isFinite()) newQty else resolvedHolding.quantity)
+                                put("avg_price", if (newAvg.isFinite()) newAvg else resolvedHolding.avgPrice)
                                 put("updated_at", nowIso)
                             },
                             session.accessToken
@@ -2002,6 +2050,8 @@ class SupabaseClient(private val cache: LocalCache) {
                             session.accessToken
                         )
                     }
+                } else if (notif.eventType == "매도") {
+                    throw IllegalStateException("매도할 보유 종목을 먼저 선택해 주세요.")
                 } else if (notif.eventType == "매수") {
                     val isUs = notif.currency == "USD"
                     val rawTk = overrideTicker?.takeIf { it.isNotBlank() } ?: notif.tickerOrName
@@ -2165,11 +2215,12 @@ class SupabaseClient(private val cache: LocalCache) {
                     val otherAllow = LedgerConstants.otherAllowance(session.role)
                     val candKey = sourceMerchantKey.ifBlank { kwKey }
                     val txArr = getJsonArray(
-                        "transactions?select=id,merchant,category,month,linked_fixed_id,budget_type&month=eq.$encM&tx_type=eq.$encType&order=occurred_at.desc&limit=100",
+                        "transactions?select=id,merchant,category,month,linked_fixed_id,budget_type,amount&month=eq.$encM&tx_type=eq.$encType&order=occurred_at.desc&limit=200",
                         session.accessToken
                     )
                     for (i in 0 until txArr.length()) {
                         val to = txArr.getJSONObject(i)
+                        if (to.optLong("amount", 0L) <= 0L) continue
                         val existingLink = if (to.isNull("linked_fixed_id")) "" else to.optString("linked_fixed_id", "")
                         if (existingLink.isNotEmpty()) continue
                         if (to.optString("budget_type", "") == otherAllow) continue
@@ -2209,7 +2260,8 @@ class SupabaseClient(private val cache: LocalCache) {
                     put("keyword", rawName)
                     put("tx_type", txType)
                     put("category", resolvedCat)
-                    put("budget_override", budgetType)
+                    // Never write personal allowance into global category_rules (no owner column)
+                    if (budgetType == "공동") put("budget_override", budgetType)
                 }
                 postRest("category_rules", rObj, session.accessToken)
             }
@@ -2308,7 +2360,7 @@ class SupabaseClient(private val cache: LocalCache) {
             val since24h = Instant.ofEpochMilli(nowMs - 86_400_000L).toString()
             val rawCheck = runCatching {
                 getJsonArray(
-                    "raw_notification_logs?select=app_pkg,title,body,result&member_role=eq.${URLEncoder.encode(validSession.role, "UTF-8")}&received_at=gte.${URLEncoder.encode(since24h, "UTF-8")}&limit=60",
+                    "raw_notification_logs?select=app_pkg,title,body,result&member_role=eq.${URLEncoder.encode(validSession.role, "UTF-8")}&received_at=gte.${URLEncoder.encode(since24h, "UTF-8")}&result=in.(${URLEncoder.encode("성공", "UTF-8")},${URLEncoder.encode("고정매칭", "UTF-8")})&order=received_at.desc&limit=60",
                     validSession.accessToken
                 )
             }.getOrDefault(JSONArray())
@@ -2387,7 +2439,7 @@ class SupabaseClient(private val cache: LocalCache) {
                 else -> ageMs in 0..600_000L
             }
             if (!withinWindow) continue
-            val similar = NotificationParser.isMerchantSimilar(prevMerc, parsed.merchant)
+            val similar = NotificationParser.isMerchantSimilar(prevMerc, parsed.merchant, strictExact = sameNonProxySource)
             val oneSideMissing = NotificationParser.normalizeMerchantKey(prevMerc).isEmpty() || parsedMerchantKey.isEmpty()
             val prevOpaque = NotificationParser.isOpaquePgMerchant(prevMerc)
             if (similar || (!isDelayedCardMsg && (isMsgOrRelay != prevIsPay) && (oneSideMissing || prevOpaque || NotificationParser.isOpaquePgMerchant(parsed.merchant)))) {
@@ -2513,7 +2565,7 @@ class SupabaseClient(private val cache: LocalCache) {
                         finalCategory = rCat
                         classified = true
                     }
-                    if (rBud.isNotEmpty()) finalBudget = rBud
+                    if (rBud.isNotEmpty() && rBud != LedgerConstants.otherAllowance(validSession.role)) finalBudget = rBud
                 }
                 break
             }
